@@ -5,6 +5,17 @@ load(
 load("@rules_cc//cc:defs.bzl", "cc_library")
 
 cc_library(
+    name = "channel_filter_conformance_test_util_lib",
+    testonly = True,
+    srcs = [],
+    hdrs = ["channel_filter_conformance_test_util.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//source/extensions/filters/network/ssh:pomerium_ssh",
+    ],
+)
+
+cc_library(
     name = "channel_filter_conformance_test_config_lib",
     testonly = True,
     srcs = [],
@@ -24,6 +35,7 @@ envoy_cc_test_library(
     repository = "@envoy",
     deps = [
         ":channel_filter_conformance_test_config_lib",
+        ":channel_filter_conformance_test_util_lib",
         "//api/extensions/bootstrap/dynamic_extension_loader:pkg_cc_proto",
         "//source/extensions/bootstrap/dynamic_extension_loader",
         "//source/extensions/filters/network/ssh:pomerium_ssh",

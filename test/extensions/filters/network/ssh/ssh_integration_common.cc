@@ -156,12 +156,16 @@ void UntypedFakeGrpcStream::decodeMetadata(Http::MetadataMapPtr&& metadata_map) 
 
 void UntypedFakeGrpcStream::onResetStream(Http::StreamResetReason reason,
                                           absl::string_view transport_failure_reason) {
-  stream_error_ = absl::AbortedError(fmt::format("stream reset ({}): {}",
-                                                 std::to_underlying(reason), transport_failure_reason));
+
+  stream_error_.Update(absl::AbortedError(fmt::format("stream reset ({}): {}",
+                                                      std::to_underlying(reason), transport_failure_reason)));
   resumeHandler();
 }
 
 void UntypedFakeGrpcStream::resumeHandler() {
+  if (stream_destroyed_) {
+    return;
+  }
   coroutine_->resume();
   absl::Status status;
   if (coroutine_->done()) {
@@ -189,6 +193,7 @@ void UntypedFakeGrpcStream::resumeHandler() {
     coroutine_->destroy();
     response_encoder_.getStream().removeCallbacks(*this);
     on_destroy_(this);
+    stream_destroyed_ = true;
   }
 }
 

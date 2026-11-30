@@ -243,6 +243,7 @@ private:
   AccessLog::InstanceSharedPtrVector access_log_handlers_;
 
   bool stream_started_{};
+  bool stream_destroyed_{};
   absl::Status stream_error_ = absl::OkStatus();
   Http::RequestHeaderMapSharedPtr headers_;
   Http::MetadataMap metadata_map_;
@@ -327,6 +328,7 @@ public:
 class SshIntegrationTestApi {
 public:
   virtual std::string localhost() const PURE;
+  virtual Envoy::ThreadLocal::Instance& threadLocal() const PURE;
   virtual testing::AssertionResult listenForSshConnection(SshFakeUpstreamHandlerOpts&& opts, size_t upstream_index = 0) PURE;
   virtual testing::AssertionResult listenForGrpcConnection(UntypedGrpcFakeUpstreamHandlerOpts&& opts, FakeUpstreamShim& fake_upstream) PURE;
 };

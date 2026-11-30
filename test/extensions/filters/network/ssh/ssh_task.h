@@ -559,6 +559,73 @@ public:
   const uint32_t local_channel_id_;
 };
 
+class ChannelRequest : public Task<ChannelRequest, Channel, Channel> {
+public:
+  template <typename T>
+    requires (decltype(wire::ChannelRequestMsg::request)::has_option<T>())
+  ChannelRequest(T&& request, bool want_reply, ExpectSuccess expect_success = ExpectSuccess(true))
+      : request_({.want_reply = want_reply,
+                  .request = std::forward<T>(request)}),
+        expect_success_(expect_success) {}
+
+  void start(Channel channel) override {
+    channel_ = channel;
+    setChannelFilter(channel_);
+    callbacks_->setTimeout(default_timeout_);
+    auto msg = auto(request_);
+    msg.recipient_channel = channel_.remote_id;
+    callbacks_->sendMessage(std::move(msg));
+  }
+  MiddlewareResult onMessageReceived(wire::Message& msg) override {
+    return msg.visit(
+      [&](const wire::ChannelSuccessMsg&) {
+        if (expect_success_ == ExpectSuccess(true)) {
+          taskSuccess(channel_);
+        } else {
+          taskFailure(absl::InternalError("expected failure, but channel request was accepted"));
+        }
+        return Break;
+      },
+      [&](const wire::ChannelFailureMsg&) {
+        if (expect_success_ == ExpectSuccess(true)) {
+          taskFailure(absl::InternalError("channel request rejected"));
+        } else {
+          taskSuccess(channel_);
+        }
+        return Break;
+      },
+      [&](const auto&) {
+        return Continue;
+      });
+  }
+
+public:
+  wire::ChannelRequestMsg request_;
+  const ExpectSuccess expect_success_;
+  Channel channel_;
+};
+
+class RequestPTY : public ChannelRequest {
+public:
+  RequestPTY()
+      : ChannelRequest(wire::PtyReqChannelRequestMsg{
+                         .term_env = "xterm-256color"s,
+                         .width_columns = 80,
+                         .height_rows = 24,
+                       },
+                       true) {
+    setName("RequestPTY");
+  }
+};
+
+class RequestShell : public ChannelRequest {
+public:
+  RequestShell()
+      : ChannelRequest(wire::ShellChannelRequestMsg{}, true) {
+    setName("RequestShell");
+  }
+};
+
 class SendChannelOpenAndDoNotWait : public Task<SendChannelOpenAndDoNotWait, void> {
 public:
   SendChannelOpenAndDoNotWait(uint32_t local_channel_id)

@@ -99,7 +99,7 @@ inline std::vector<bytes> randomChunks(const bytes& src, size_t num_chunks) {
 
   size_t idx = 0;
   return src | std::views::chunk_by([&idx, &indexes](auto, auto) {
-           return indexes.contains(idx++);
+           return !indexes.contains(idx++); // returning false creates a split between lhs and rhs
          }) |
          std::ranges::to<std::vector<bytes>>();
 }

@@ -191,6 +191,10 @@ protected:
 
   AssertionResult listenForSshConnection(SshFakeUpstreamHandlerOpts&& opts, size_t upstream_index = 0) override;
   AssertionResult listenForGrpcConnection(UntypedGrpcFakeUpstreamHandlerOpts&& opts, FakeUpstreamShim& fake_upstream) override;
+  Envoy::ThreadLocal::Instance& threadLocal() const override {
+    return test_server_->server().threadLocal();
+  }
+
   void configureUpstreamTunnelCluster(envoy::config::cluster::v3::Cluster& cluster);
 
   struct ClusterLoadOpts {

@@ -1,6 +1,7 @@
 #include "api/extensions/bootstrap/dynamic_extension_loader/dynamic_extension_loader.pb.h"
 #include "source/extensions/filters/network/ssh/channel_filter.h"
 #include "source/extensions/filters/network/ssh/wire/messages.h"
+#include "test/conformance/channel_filter_conformance_test_util.h"
 #include "test/extensions/filters/network/ssh/ssh_connection_driver.h"
 #include "test/extensions/filters/network/ssh/ssh_task.h"
 #include "test/test_common/status_utility.h"
@@ -107,32 +108,33 @@ public:
       : std::unique_ptr<ShimChannelFilterCallbacks>(std::move(shim_callbacks)),
         base_(std::move(base)),
         event_callbacks_(event_callbacks) {
-    EXPECT_TRUE(event_callbacks_.onChannelFilterCreated(
-      *std::unique_ptr<ShimChannelFilterCallbacks>::get(), filterType()));
+    EXPECT_TRUE(event_callbacks_.onChannelFilterCreated(callbacks(), filterType()));
   }
 
   ~ShimChannelFilter() {
-    EXPECT_TRUE(event_callbacks_.onChannelFilterDestroyed(
-      *std::unique_ptr<ShimChannelFilterCallbacks>::get(), *this));
+    EXPECT_TRUE(event_callbacks_.onChannelFilterDestroyed(callbacks(), *this));
   }
 
   absl::Status onMessageForward(const wire::Message& msg) override {
-    transcript_.push_back(msg);
-    return base_->onMessageForward(msg);
+    auto stat = base_->onMessageForward(msg);
+    if (!stat.ok()) {
+      return stat;
+    }
+    event_callbacks_.onMessageForwarded(callbacks(), *this, msg);
+    return absl::OkStatus();
   }
 
   ChannelFilterType filterType() override {
-    return std::unique_ptr<ShimChannelFilterCallbacks>::get()->getFilterType();
+    return callbacks().getFilterType();
   }
 
-  std::vector<wire::Message>& transcript() override {
-    return transcript_;
+  ShimChannelFilterCallbacks& callbacks() {
+    return *std::unique_ptr<ShimChannelFilterCallbacks>::get();
   }
 
 private:
   ChannelFilterPtr base_;
   ChannelFilterConformanceTestEventCallbacks& event_callbacks_;
-  std::vector<wire::Message> transcript_;
 };
 
 class ShimChannelFilterFactory : public ChannelFilterFactory {
@@ -174,6 +176,7 @@ public:
   }
 
 private:
+  std::optional<stream_id_t> stream_id_;
   std::unique_ptr<ChannelFilterFactory> base_;
   ChannelFilterConformanceTestEventCallbacks& event_callbacks_;
 
@@ -210,12 +213,15 @@ private:
 };
 
 class ChannelFilterConformanceTest : public testing::Test,
+                                     public ChannelFilterConformanceTestEventCallbacks,
+                                     public ChannelFilterConformanceTestCallbacks,
                                      public SshIntegrationTest {
 public:
   ChannelFilterConformanceTest(std::unordered_set<SyncPoint> enabled_sync_points, size_t concurrency, bool sync_once)
       : SshIntegrationTest({"upstream1"}, Envoy::Network::Address::IpVersion::v4),
         config_(newChannelFilterConformanceTestConfig()),
         thread_synchronizer_(enabled_sync_points, concurrency, sync_once) {
+    config_->setTestCallbacks(*this);
   }
 
   ChannelFilterConformanceTest()
@@ -277,10 +283,47 @@ protected:
 
     auto original = Registry::FactoryRegistry<ChannelFilterFactoryConfig>::getFactory(config_->channelFilterName());
     ASSERT(original != nullptr);
-    shim_ = std::make_unique<ShimChannelFilterFactoryConfig>(original, thread_synchronizer_, *config_);
+    shim_ = std::make_unique<ShimChannelFilterFactoryConfig>(original, thread_synchronizer_, *this);
     inject_ = std::make_unique<Registry::InjectFactory<ChannelFilterFactoryConfig>>(*shim_);
 
-    ASSERT_TRUE(config_->initialize(*this));
+    config_->initialize();
+  }
+
+  void finalize() {
+    config_->finalize();
+  }
+
+  testing::AssertionResult onChannelFilterCreated(ChannelFilterCallbacks& filter_callbacks, ChannelFilterType filter_type) override {
+    absl::ReaderMutexLock lock(event_listeners_mu_);
+    for (auto& listener : event_listeners_) {
+      if (auto r = listener->onChannelFilterCreated(filter_callbacks, filter_type); !r) {
+        return r;
+      }
+    }
+    return testing::AssertionResult(true);
+  }
+  testing::AssertionResult onChannelFilterDestroyed(ChannelFilterCallbacks& filter_callbacks, TestChannelFilter& test_filter) override {
+    absl::ReaderMutexLock lock(event_listeners_mu_);
+    for (auto& listener : event_listeners_) {
+      if (auto r = listener->onChannelFilterDestroyed(filter_callbacks, test_filter); !r) {
+        return r;
+      }
+    }
+    return testing::AssertionResult(true);
+  }
+
+  SshIntegrationTestApi& api() override {
+    return *this;
+  }
+  void addEventCallbacks(ChannelFilterConformanceTestEventCallbacks& cbs) override {
+    absl::WriterMutexLock lock(event_listeners_mu_);
+    ASSERT(!event_listeners_.contains(&cbs));
+    event_listeners_.insert(&cbs);
+  }
+  void removeEventCallbacks(ChannelFilterConformanceTestEventCallbacks& cbs) override {
+    absl::WriterMutexLock lock(event_listeners_mu_);
+    ASSERT(event_listeners_.contains(&cbs));
+    event_listeners_.erase(&cbs);
   }
 
   void ConfigureExtensionLoader() {
@@ -347,6 +390,31 @@ protected:
     auto onChannelOpenRequest = [](wire::ChannelOpenMsg&) -> ChannelMsgHandlerFunc {
       return [&](wire::ChannelMessage&& msg, ChannelCallbacks& callbacks) -> absl::Status {
         return msg.visit(
+          [&](wire::ChannelRequestMsg& msg) {
+            return msg.request.visit(
+              [&](wire::PtyReqChannelRequestMsg&) {
+                // todo: add test cases where these are rejected
+                callbacks.sendMessageLocal(wire::ChannelSuccessMsg{
+                  .recipient_channel = callbacks.channelId(),
+                });
+                return absl::OkStatus();
+              },
+              [&](wire::ExecChannelRequestMsg&) {
+                callbacks.sendMessageLocal(wire::ChannelSuccessMsg{
+                  .recipient_channel = callbacks.channelId(),
+                });
+                return absl::OkStatus();
+              },
+              [&](wire::ShellChannelRequestMsg&) {
+                callbacks.sendMessageLocal(wire::ChannelSuccessMsg{
+                  .recipient_channel = callbacks.channelId(),
+                });
+                return absl::OkStatus();
+              },
+              [&](auto&) {
+                return absl::InternalError(fmt::format("not implemented: {}", msg.request_type()));
+              });
+          },
           [&](wire::ChannelDataMsg& msg) {
             callbacks.sendMessageLocal(wire::ChannelDataMsg{
               .recipient_channel = callbacks.channelId(),
@@ -375,10 +443,20 @@ protected:
   Synchronizer thread_synchronizer_;
   std::unique_ptr<ShimChannelFilterFactoryConfig> shim_;
   std::unique_ptr<Registry::InjectFactory<ChannelFilterFactoryConfig>> inject_;
+
+  absl::Mutex event_listeners_mu_;
+  std::unordered_set<ChannelFilterConformanceTestEventCallbacks*> event_listeners_ ABSL_GUARDED_BY(event_listeners_mu_);
 };
 
 TEST_F(ChannelFilterConformanceTest, BasicStartup) {
+  config_->setTestParams({
+    .num_downstream_clients = NumClients(0),
+    .num_channel_open_requests_per_client = NumChannels(0),
+    .channel_data_mode = Bidirectional,
+    .close_method = ServerShutdown,
+  });
   initialize();
+  finalize();
 }
 
 // Things to test
@@ -475,7 +553,7 @@ public:
   Envoy::Buffer::OwnedImpl recv_buffer_;
 };
 
-TEST_P(ChannelFilterConformanceTestNormalSession, Test) {
+TEST_P(ChannelFilterConformanceTestNormalSession, TestNoShell) {
   initialize();
 
   std::vector<std::shared_ptr<SshConnectionDriver>> drivers;
@@ -506,6 +584,48 @@ TEST_P(ChannelFilterConformanceTestNormalSession, Test) {
   for (auto& driver : drivers) {
     EXPECT_TRUE(driver->disconnect());
   }
+
+  finalize();
+}
+
+TEST_P(ChannelFilterConformanceTestNormalSession, TestShell) {
+  initialize();
+
+  std::vector<std::shared_ptr<SshConnectionDriver>> drivers;
+  for (int i = 0; i < params_.num_downstream_clients; i++) {
+    ENVOY_LOG_MISC(info, "starting downstream client {}", i + 1);
+    auto d = StartDownstream();
+    EXPECT_OK(d);
+    drivers.push_back(*d);
+  }
+
+  for (auto& driver : drivers) {
+    EXPECT_TRUE(listenForSshConnection(NewFakeUpstreamHandlerOpts(), 0));
+    EXPECT_TRUE(WaitForUserAuthWithFilter(driver));
+  }
+
+  ASSERT_FALSE(HasFailure());
+
+  std::vector<std::pair<SshConnectionDriver&, UntypedTaskCallbacksHandle&>> handles;
+  for (auto& driver : drivers) {
+    for (int i = 0; i < params_.num_channel_open_requests_per_client; i++)
+      handles.push_back({
+        *driver,
+        driver->createTask<Tasks::OpenSessionChannel>(i++)
+          .then(driver->createTask<Tasks::RequestPTY>()
+                  .then(driver->createTask<Tasks::RequestShell>()
+                          .then(driver->createTask<SendAndReceiveChannelData>(randomBytes(randomInt<size_t>(4096, 16384), 'A', 'z'),
+                                                                              randomInt<size_t>(100, 200))
+                                  .then(driver->createTask<Tasks::SendChannelCloseAndWait>()))))
+          .start(),
+      });
+  }
+  ASSERT_TRUE(SshConnectionDriver::waitAll(std::move(handles)));
+  for (auto& driver : drivers) {
+    EXPECT_TRUE(driver->disconnect());
+  }
+
+  finalize();
 }
 
 INSTANTIATE_TEST_SUITE_P(ChannelFilterConformanceTestNormalSessionTest, ChannelFilterConformanceTestNormalSession,

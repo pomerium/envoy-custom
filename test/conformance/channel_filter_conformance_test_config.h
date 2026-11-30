@@ -38,23 +38,39 @@ class TestChannelFilter {
 public:
   virtual ~TestChannelFilter() = default;
   virtual ChannelFilterType filterType() PURE;
-  virtual std::vector<wire::Message>& transcript() PURE;
 };
 
 class ChannelFilterConformanceTestEventCallbacks {
 public:
   virtual ~ChannelFilterConformanceTestEventCallbacks() = default;
 
+  // Called when any channel filter is created. Implementation must be thread-safe and reentrant.
   virtual testing::AssertionResult onChannelFilterCreated(ChannelFilterCallbacks& filter_callbacks, ChannelFilterType filter_type) PURE;
+  // Called when any channel filter is destroyed. Always called after onChannelFilterCreated for a
+  // given filter instance. Implementation must be thread-safe and reentrant.
   virtual testing::AssertionResult onChannelFilterDestroyed(ChannelFilterCallbacks& filter_callbacks, TestChannelFilter& test_filter) PURE;
+
+  virtual void onMessageForwarded(ChannelFilterCallbacks& filter_callbacks, TestChannelFilter& test_filter, const wire::Message& message) PURE;
 };
 
-class ChannelFilterConformanceTestConfig : public ChannelFilterConformanceTestEventCallbacks {
+class ChannelFilterConformanceTestCallbacks {
+public:
+  virtual ~ChannelFilterConformanceTestCallbacks() = default;
+
+  virtual SshIntegrationTestApi& api() PURE;
+  virtual void addEventCallbacks(ChannelFilterConformanceTestEventCallbacks& cbs) PURE;
+  virtual void removeEventCallbacks(ChannelFilterConformanceTestEventCallbacks& cbs) PURE;
+};
+
+class ChannelFilterConformanceTestConfig {
 public:
   virtual ~ChannelFilterConformanceTestConfig() = default;
 
   virtual void setTestParams(const TestParams& params) {
     test_params_ = params;
+  }
+  virtual void setTestCallbacks(ChannelFilterConformanceTestCallbacks& callbacks) {
+    test_callbacks_ = callbacks;
   }
   Envoy::OptRef<const TestParams> testParams() const {
     if (!test_params_.has_value()) {
@@ -62,6 +78,10 @@ public:
     }
     return *test_params_;
   }
+  ChannelFilterConformanceTestCallbacks& testCallbacks() const {
+    return *test_callbacks_;
+  }
+
   virtual std::string extensionId() const PURE;
   virtual std::string extensionPath() const PURE;
   virtual std::string channelFilterName() const PURE;
@@ -69,8 +89,9 @@ public:
 
   virtual void addExtraClusters(envoy::config::bootstrap::v3::Bootstrap& bootstrap, ConfigHelperShim& config_helper, const std::string& localhost, uint32_t concurrency) PURE;
   virtual void addExtraUpstreams(AddExtraFakeUpstreamApi& api) PURE;
-  virtual testing::AssertionResult initialize(SshIntegrationTestApi& api) PURE; // runs after SshIntegrationTest::initialize()
-  virtual void cleanup() PURE;                                                  // runs before SshIntegrationTest::cleanup()
+  virtual void initialize() PURE; // runs after SshIntegrationTest::initialize()
+  virtual void finalize() PURE;   // called before the end of each test case, before TearDown/cleanup
+  virtual void cleanup() PURE;    // runs before SshIntegrationTest::cleanup(), during TearDown
 
   virtual std::unique_ptr<google::protobuf::Message> newExtensionConfig() PURE;
   virtual std::unique_ptr<google::protobuf::Message> newChannelFilterFactoryConfig() PURE;
@@ -85,6 +106,7 @@ public:
 
 private:
   std::optional<TestParams> test_params_;
+  Envoy::OptRef<ChannelFilterConformanceTestCallbacks> test_callbacks_;
 };
 
 extern std::unique_ptr<ChannelFilterConformanceTestConfig> newChannelFilterConformanceTestConfig();
