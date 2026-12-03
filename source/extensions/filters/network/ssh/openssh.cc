@@ -460,6 +460,7 @@ std::optional<std::string> certSigningAlgorithmToPlain(const std::string& alg) {
     {"sk-ecdsa-sha2-nistp256-cert-v01@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"},
     {"rsa-sha2-512-cert-v01@openssh.com", "rsa-sha2-512"},
     {"rsa-sha2-256-cert-v01@openssh.com", "rsa-sha2-256"},
+    {"ssh-mldsa44-ed25519-cert", "ssh-mldsa44-ed25519"},
   };
   auto n = names.find(alg);
   if (n != names.end()) {

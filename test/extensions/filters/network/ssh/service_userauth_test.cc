@@ -970,6 +970,7 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEd25519) {
       "ecdsa-sha2-nistp521",
       "rsa-sha2-512",
       "rsa-sha2-256",
+      "ssh-mldsa44-ed25519",
     },
   });
 
@@ -991,6 +992,7 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEcdsaP256) {
       "ecdsa-sha2-nistp521",
       "rsa-sha2-512",
       "rsa-sha2-256",
+      "ssh-mldsa44-ed25519",
     },
   });
 
@@ -1011,6 +1013,7 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEcdsaP384) {
       "ecdsa-sha2-nistp521",
       "rsa-sha2-512",
       "rsa-sha2-256",
+      "ssh-mldsa44-ed25519",
     },
   });
 
@@ -1030,6 +1033,7 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEcdsaP521) {
       "ecdsa-sha2-nistp521",
       "rsa-sha2-512",
       "rsa-sha2-256",
+      "ssh-mldsa44-ed25519",
     },
   });
 
@@ -1048,6 +1052,7 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsRsaSha512) {
     .public_key_algorithms_accepted = string_list{
       "rsa-sha2-512",
       "rsa-sha2-256",
+      "ssh-mldsa44-ed25519",
     },
   });
 
@@ -1065,6 +1070,7 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsRsaSha256) {
   peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
     .public_key_algorithms_accepted = string_list{
       "rsa-sha2-256",
+      "ssh-mldsa44-ed25519",
     },
   });
 
@@ -1075,6 +1081,23 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsRsaSha256) {
   triggerUserAuthRequestMsg(&req);
 
   verifySignature(session_id, req, "rsa-sha2-256-cert-v01@openssh.com");
+}
+
+TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsMldsa44Ed25519) {
+  peer_ext_info_ = wire::ExtInfoMsg{};
+  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
+    .public_key_algorithms_accepted = string_list{
+      "ssh-mldsa44-ed25519",
+    },
+  });
+
+  auto session_id = "SESSION-ID"_bytes;
+  EXPECT_CALL(*transport_, sessionId()).WillOnce(ReturnRef(session_id));
+
+  wire::Message req;
+  triggerUserAuthRequestMsg(&req);
+
+  verifySignature(session_id, req, "ssh-mldsa44-ed25519-cert");
 }
 
 TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsUnsupported) {

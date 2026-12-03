@@ -40,6 +40,7 @@ static const string_list all_host_key_algorithms = {
   "sk-ecdsa-sha2-nistp256-cert-v01@openssh.com",
   "rsa-sha2-512-cert-v01@openssh.com",
   "rsa-sha2-256-cert-v01@openssh.com",
+  "ssh-mldsa44-ed25519-cert",
   "ssh-ed25519",
   "ecdsa-sha2-nistp256",
   "ecdsa-sha2-nistp384",
@@ -48,6 +49,7 @@ static const string_list all_host_key_algorithms = {
   "sk-ecdsa-sha2-nistp256@openssh.com",
   "rsa-sha2-512",
   "rsa-sha2-256",
+  "ssh-mldsa44-ed25519",
 };
 
 static const string_list all_ciphers = {
@@ -272,6 +274,7 @@ public:
     // Generating rsa keys under msan takes an extremely long time
     client_host_keys_.push_back(*openssh::SSHKey::generate(KEY_RSA, 2048));
 #endif
+    client_host_keys_.push_back(*openssh::SSHKey::generate(KEY_MLDSA44_ED25519, 512));
 
     auto maskedKexAlgNames = alg_opts.disable_kex_algorithms();
     algorithm_factories_.setMaskedNames({maskedKexAlgNames.begin(), maskedKexAlgNames.end()});
@@ -301,6 +304,7 @@ public:
 #if !__has_feature(memory_sanitizer)
     hostKeys.push_back(*openssh::SSHKey::generate(KEY_RSA, 2048));
 #endif
+    hostKeys.push_back(*openssh::SSHKey::generate(KEY_MLDSA44_ED25519, 512));
     std::unordered_map<std::string, bytes> hostKeyBlobs;
     for (const auto& key : hostKeys) {
       const auto blob = key->toPublicKeyBlob();
@@ -443,6 +447,7 @@ protected:
         "rsa-sha2-256",
         "rsa-sha2-512",
 #endif
+        "ssh-mldsa44-ed25519",
       };
       auto expectServerKexInit = [&] {
         EXPECT_SERVER_REPLY_VAR(sequence.server_kex_init_,
@@ -781,6 +786,7 @@ TEST_P(AlgorithmNegotiationTest, NoCommonHostKey) {
                   "rsa-sha2-256",
                   "rsa-sha2-512",
 #endif
+                  "ssh-mldsa44-ed25519",
                 })));
 }
 
@@ -1237,6 +1243,7 @@ TEST_P(ServerKexTest, MultiStepAlgorithm) {
 
 TEST_P(ServerKexTest, PickHostKey) {
   EXPECT_EQ(*kex_->pickHostKey("ssh-ed25519"), **openssh::SSHKey::fromPublicKeyBlob(host_key_blobs_["ssh-ed25519"]));
+  EXPECT_EQ(*kex_->pickHostKey("ssh-mldsa44-ed25519"), **openssh::SSHKey::fromPublicKeyBlob(host_key_blobs_["ssh-mldsa44-ed25519"]));
 #if !__has_feature(memory_sanitizer)
   EXPECT_EQ(*kex_->pickHostKey("rsa-sha2-512"), **openssh::SSHKey::fromPublicKeyBlob(host_key_blobs_["rsa-sha2-512"]));
   EXPECT_EQ(*kex_->pickHostKey("rsa-sha2-256"), **openssh::SSHKey::fromPublicKeyBlob(host_key_blobs_["rsa-sha2-256"]));
@@ -1249,6 +1256,7 @@ TEST_P(ServerKexTest, PickHostKey) {
 
 TEST_P(ServerKexTest, GetHostKey) {
   EXPECT_EQ(*kex_->getHostKey(KEY_ED25519), **openssh::SSHKey::fromPublicKeyBlob(host_key_blobs_["ssh-ed25519"]));
+  EXPECT_EQ(*kex_->getHostKey(KEY_MLDSA44_ED25519), **openssh::SSHKey::fromPublicKeyBlob(host_key_blobs_["ssh-mldsa44-ed25519"]));
 #if !__has_feature(memory_sanitizer)
   EXPECT_EQ(*kex_->getHostKey(KEY_RSA), **openssh::SSHKey::fromPublicKeyBlob(host_key_blobs_["rsa-sha2-512"]));
 #endif

@@ -93,7 +93,7 @@ TEST(OpensshTest, StatusCodeToDisconnectCode) {
 }
 
 TEST(SSHKeyTest, FromPrivateKeyFilePath) {
-  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1"}) {
+  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1", "mldsa44_ed25519_1"}) {
     auto privKeyPath = copyTestdataToWritableTmp(absl::StrCat("regress/unittests/sshkey/testdata/", keyName), 0600);
     auto r = SSHKey::fromPrivateKeyFile(privKeyPath);
     ASSERT_OK(r.status());
@@ -101,7 +101,7 @@ TEST(SSHKeyTest, FromPrivateKeyFilePath) {
 }
 
 TEST(SSHKeyTest, FromPrivateKeyFilePath_BadPermissions) {
-  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1"}) {
+  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1", "mldsa44_ed25519_1"}) {
     for (auto mode : {0640, 0644, 0666}) {
       auto privKeyPath = copyTestdataToWritableTmp(absl::StrCat("regress/unittests/sshkey/testdata/", keyName), mode);
       auto r = SSHKey::fromPrivateKeyFile(privKeyPath);
@@ -111,7 +111,7 @@ TEST(SSHKeyTest, FromPrivateKeyFilePath_BadPermissions) {
 }
 
 TEST(SSHKeyTest, FromPrivateKeyBytes) {
-  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1"}) {
+  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1", "mldsa44_ed25519_1"}) {
     auto privKeyPath = copyTestdataToWritableTmp(absl::StrCat("regress/unittests/sshkey/testdata/", keyName), 0600);
     auto fromFile = SSHKey::fromPrivateKeyFile(privKeyPath);
     ASSERT_OK(fromFile.status());
@@ -123,7 +123,7 @@ TEST(SSHKeyTest, FromPrivateKeyBytes) {
     auto fromBase64 = SSHKey::fromPrivateKeyBytes(privKeyBase64Str);
     ASSERT_EQ(**fromFile, **fromBytes);
     ASSERT_EQ(**fromFile, **fromBase64);
-    if (keyName != "ed25519_1"sv) {
+    if (keyName != "ed25519_1"sv && keyName != "mldsa44_ed25519_1"sv) {
       // ed25519 keys can only be formatted as SSHKEY_PRIVATE_OPENSSH, which is non-deterministic
       auto formattedFromFile = (*fromFile)->formatPrivateKey(SSHKEY_PRIVATE_PEM);
       auto formattedFromBytes = (*fromBytes)->formatPrivateKey(SSHKEY_PRIVATE_PEM);
@@ -158,7 +158,7 @@ TEST(SSHKeyTest, FromPrivateKeyBytes_InvalidPublicKeyData) {
 }
 
 TEST(SSHKeyTest, FromPrivateKeyDataSource) {
-  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1"}) {
+  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1", "mldsa44_ed25519_1"}) {
     auto privKeyPath = copyTestdataToWritableTmp(absl::StrCat("regress/unittests/sshkey/testdata/", keyName), 0600);
     auto privKeyBytes = Envoy::TestEnvironment::readFileToStringForTest(privKeyPath);
     auto expected = *SSHKey::fromPrivateKeyFile(privKeyPath);
@@ -198,7 +198,7 @@ TEST(SSHKeyTest, FromPrivateKeyDataSource_Empty) {
 }
 
 TEST(SSHKeyTest, FromToPublicKeyBlob) {
-  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1"}) {
+  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1", "mldsa44_ed25519_1"}) {
     copyTestdataToWritableTmp(fmt::format("regress/unittests/sshkey/testdata/{}.pub", keyName), 0644);
     auto privKeyPath = copyTestdataToWritableTmp(absl::StrCat("regress/unittests/sshkey/testdata/", keyName), 0600);
     auto priv = *SSHKey::fromPrivateKeyFile(privKeyPath);
@@ -231,7 +231,8 @@ TEST(SSHKeyTest, ToPrivateKeyPem) {
   for (auto [keyName, format] : {
          std::tuple{"rsa_1"s, SSHKEY_PRIVATE_PEM},
          std::tuple{"ecdsa_1"s, SSHKEY_PRIVATE_PEM},
-         std::tuple{"ed25519_1"s, SSHKEY_PRIVATE_OPENSSH}}) {
+         std::tuple{"ed25519_1"s, SSHKEY_PRIVATE_OPENSSH},
+         std::tuple{"mldsa44_ed25519_1"s, SSHKEY_PRIVATE_OPENSSH}}) {
     auto relPath = absl::StrCat("regress/unittests/sshkey/testdata/", keyName);
     auto privKeyPath = copyTestdataToWritableTmp(relPath, 0600);
     auto priv = *SSHKey::fromPrivateKeyFile(privKeyPath);
@@ -259,7 +260,7 @@ TEST(SSHKeyTest, ToPrivateKeyPem) {
 }
 
 TEST(SSHKeyTest, ToPublicKeyPem) {
-  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1"}) {
+  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1", "mldsa44_ed25519_1"}) {
     auto relPath = absl::StrCat("regress/unittests/sshkey/testdata/", keyName);
     auto privKeyPath = copyTestdataToWritableTmp(relPath, 0600);
     auto priv = *SSHKey::fromPrivateKeyFile(privKeyPath);
@@ -294,6 +295,10 @@ TEST(SSHKeyTest, Generate) {
   EXPECT_OK(r.status());
   EXPECT_EQ(KEY_ED25519, (*r)->keyType());
 
+  r = SSHKey::generate(KEY_MLDSA44_ED25519, 512);
+  EXPECT_OK(r.status());
+  EXPECT_EQ(KEY_MLDSA44_ED25519, (*r)->keyType());
+
   r = SSHKey::generate(KEY_RSA, 256);
   EXPECT_EQ(absl::InvalidArgumentError("Invalid key length"), r.status());
 }
@@ -311,6 +316,8 @@ public:
     case KEY_ECDSA:
       return *SSHKey::generate(KEY_ED25519, 256);
     case KEY_ED25519:
+      return *SSHKey::generate(KEY_MLDSA44_ED25519, 512);
+    case KEY_MLDSA44_ED25519:
       return *SSHKey::generate(KEY_RSA, 2048);
     default:
       PANIC("invalid test case");
@@ -368,6 +375,7 @@ INSTANTIATE_TEST_SUITE_P(SSHKeyTest, SSHKeyTestSuite,
                            {KEY_ECDSA, 384},
                            {KEY_ECDSA, 521},
                            {KEY_ED25519, 256},
+                           {KEY_MLDSA44_ED25519, 512},
                          }));
 
 TEST(SSHKeyTest, SignWithDifferentAlgorithms) {
@@ -415,6 +423,8 @@ TEST(SSHKeyTest, CertSigningAlgorithmToPlain) {
             certSigningAlgorithmToPlain("rsa-sha2-512-cert-v01@openssh.com"));
   ASSERT_EQ(std::optional{"rsa-sha2-256"},
             certSigningAlgorithmToPlain("rsa-sha2-256-cert-v01@openssh.com"));
+  ASSERT_EQ(std::optional{"ssh-mldsa44-ed25519"},
+            certSigningAlgorithmToPlain("ssh-mldsa44-ed25519-cert"));
 
   // not supported
   ASSERT_EQ(std::nullopt, certSigningAlgorithmToPlain("ssh-dss-cert-v01@openssh.com"));
@@ -438,8 +448,7 @@ TEST_P(SSHKeyCertTestSuite, ConvertToSignedUserCertificate) {
   auto sigAlgs = absl::StrJoin(key_->signatureAlgorithmsForKeyType(), ",");
   auto stat = key_->convertToSignedUserCertificate(1, {"principal1", "principal2"}, {"extension1", "extension2"}, absl::Now(), absl::Now() + absl::Hours(1), *signer_);
   ASSERT_OK(stat);
-  EXPECT_EQ(keyType + 3, key_->keyType()); // for the algorithms we use here, this is fine.
-                                           // the openssh type converter function isn't public
+  EXPECT_EQ(sshkey_type_certified(keyType), key_->keyType());
   const auto* key = key_->sshkeyForTest();
   EXPECT_TRUE(sshkey_is_cert(key));
   EXPECT_TRUE(sshkey_check_cert_sigtype(key, sigAlgs.c_str()) == 0);
@@ -535,7 +544,7 @@ INSTANTIATE_TEST_SUITE_P(SSHKeyCertTest, SSHKeyCertTestSuite,
                            {KEY_ECDSA, 384},
                            {KEY_ECDSA, 521},
                            {KEY_ED25519, 256},
-                         }));
+                           {KEY_MLDSA44_ED25519, 512}}));
 
 class SSHKeyPropertiesTestSuite : public SSHKeyTestSuite {
 public:
@@ -641,6 +650,12 @@ TEST_P(SSHKeyPropertiesTestSuite, KeyTypeName) {
   case KEY_ED25519_CERT:
     ASSERT_EQ("ssh-ed25519-cert-v01@openssh.com", expected);
     break;
+  case KEY_MLDSA44_ED25519:
+    ASSERT_EQ("ssh-mldsa44-ed25519", expected);
+    break;
+  case KEY_MLDSA44_ED25519_CERT:
+    ASSERT_EQ("ssh-mldsa44-ed25519-cert", expected);
+    break;
   default:
     FAIL() << "invalid test case";
   }
@@ -708,6 +723,14 @@ TEST_P(SSHKeyPropertiesTestSuite, SignatureAlgorithmsForKeyType) {
     auto expected = std::vector<std::string>{"ssh-ed25519-cert-v01@openssh.com"};
     EXPECT_EQ(expected, key_->signatureAlgorithmsForKeyType());
   } break;
+  case KEY_MLDSA44_ED25519: {
+    auto expected = std::vector<std::string>{"ssh-mldsa44-ed25519"};
+    EXPECT_EQ(expected, key_->signatureAlgorithmsForKeyType());
+  } break;
+  case KEY_MLDSA44_ED25519_CERT: {
+    auto expected = std::vector<std::string>{"ssh-mldsa44-ed25519-cert"};
+    EXPECT_EQ(expected, key_->signatureAlgorithmsForKeyType());
+  } break;
   default:
     FAIL() << "invalid test case";
   }
@@ -735,6 +758,12 @@ TEST_P(SSHKeyPropertiesTestSuite, KeyTypePlain) {
   case KEY_ED25519_CERT:
     expected = KEY_ED25519;
     break;
+  case KEY_MLDSA44_ED25519:
+    expected = KEY_MLDSA44_ED25519;
+    break;
+  case KEY_MLDSA44_ED25519_CERT:
+    expected = KEY_MLDSA44_ED25519;
+    break;
   default:
     FAIL() << "invalid test case";
   }
@@ -753,11 +782,14 @@ INSTANTIATE_TEST_SUITE_P(SSHKeyPropertiesTest, SSHKeyPropertiesTestSuite,
                            {KEY_ECDSA_CERT, 521},
                            {KEY_ED25519, 256},
                            {KEY_ED25519_CERT, 256},
+                           {KEY_MLDSA44_ED25519, 512},
+                           {KEY_MLDSA44_ED25519_CERT, 512},
                          }));
 
 TEST(OpensshTest, LoadHostKeys) {
   std::vector<corev3::DataSource> sources;
-  for (auto keyName : {"rsa_1", "ecdsa_1", "ed25519_1"}) {
+  const auto keyNames = {"rsa_1", "ecdsa_1", "ed25519_1", "mldsa44_ed25519_1"};
+  for (auto keyName : keyNames) {
     auto filename = copyTestdataToWritableTmp(absl::StrCat("regress/unittests/sshkey/testdata/", keyName), 0600);
     corev3::DataSource src;
     *src.mutable_filename() = filename;
@@ -765,7 +797,7 @@ TEST(OpensshTest, LoadHostKeys) {
   }
   auto r = loadHostKeys(sources);
   ASSERT_OK(r.status());
-  ASSERT_EQ(3, r->size());
+  ASSERT_EQ(keyNames.size(), r->size());
 }
 
 TEST(OpensshTest, LoadHostKeys_DuplicateAlgorithm) {

@@ -29,7 +29,7 @@ hedron_compile_commands_setup_transitive_transitive_transitive()
 
 envoy_version = "17e27840396c1fa3196f184fcb5db1ab13850504"  # v1.38.9
 
-openssh_version = "V_10_3_P1"
+openssh_version = "V_10_6_P2"
 
 magic_enum_version = "0.9.8"
 
@@ -191,7 +191,7 @@ envoy_http_archive(
             license = "BSD",
             license_url = "https://github.com/openssh/openssh-portable/blob/master/LICENCE",
             project_name = "openssh-portable",
-            sha256 = "c1a4420b1a25ba7336f62afd42ed5974d93455a2ab8c769b5e8e0c8ff8eedadc",
+            sha256 = "c93873149687f9c80226dced4a4588ad7d0ad1bcd0b3220b0bb155ac836e8719",
             strip_prefix = "openssh-portable-" + openssh_version,
             urls = ["https://github.com/openssh/openssh-portable/archive/" + openssh_version + ".tar.gz"],
             version = openssh_version,
@@ -210,9 +210,8 @@ envoy_http_archive(
         # This also links in ssh-pkcs11.o which provides the no-op implementations of some pkcs11
         # functions.
         "//patches/openssh:0003-ssh-sk-null.patch",
-        # Avoid a memory leak in a test program in the configure script that would otherwise
-        # disable P-521 elliptic key support in asan builds.
-        "//patches/openssh:0004-configure-asan.patch",
+        # Makes the function sshkey_type_certified(int) public
+        "//patches/openssh:0004-sshkey-type-certified.patch",
     ],
 )
 

@@ -21,6 +21,7 @@ const std::vector<key_params_t> SupportedUpstreamKeyParams = {
   {"ecdsa-sha2-nistp521-cert-v01@openssh.com", KEY_ECDSA, 521},
   {"rsa-sha2-512-cert-v01@openssh.com", KEY_RSA, 2048},
   {"rsa-sha2-256-cert-v01@openssh.com", KEY_RSA, 2048},
+  {"ssh-mldsa44-ed25519-cert", KEY_MLDSA44_ED25519, 512},
 };
 const key_params_t DefaultUpstreamKeyParams = SupportedUpstreamKeyParams[0];
 

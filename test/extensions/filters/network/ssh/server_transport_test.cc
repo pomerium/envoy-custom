@@ -503,6 +503,7 @@ TEST_F(ServerTransportTest, InitialExtInfo) {
                     "ecdsa-sha2-nistp521",
                     "rsa-sha2-512",
                     "rsa-sha2-256",
+                    "ssh-mldsa44-ed25519",
                   }),
                   ext.public_key_algorithms_accepted);
       },
