@@ -440,11 +440,10 @@ std::vector<std::string> SSHKey::signatureAlgorithmsForKeyType() const {
   // NB: sha1-variant rsa algorithms ("ssh-rsa"/"ssh-rsa-cert-v01@openssh.com") are not included.
   switch (keyType()) {
   case KEY_RSA:
-    return {"rsa-sha2-256",
-            "rsa-sha2-512"};
+    return {"rsa-sha2-512", "rsa-sha2-256"};
   case KEY_RSA_CERT:
-    return {"rsa-sha2-256-cert-v01@openssh.com",
-            "rsa-sha2-512-cert-v01@openssh.com"};
+    return {"rsa-sha2-512-cert-v01@openssh.com",
+            "rsa-sha2-256-cert-v01@openssh.com"};
   default:
     return {std::string(keyTypeName())};
   }

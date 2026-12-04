@@ -673,11 +673,11 @@ TEST_P(SSHKeyPropertiesTestSuite, SignatureAlgorithmsForKeyType) {
   auto [keyType, bits] = GetParam();
   switch (keyType) {
   case KEY_RSA: {
-    auto expected = std::vector<std::string>{"rsa-sha2-256", "rsa-sha2-512"};
+    auto expected = std::vector<std::string>{"rsa-sha2-512", "rsa-sha2-256"};
     EXPECT_EQ(expected, key_->signatureAlgorithmsForKeyType());
   } break;
   case KEY_RSA_CERT: {
-    auto expected = std::vector<std::string>{"rsa-sha2-256-cert-v01@openssh.com", "rsa-sha2-512-cert-v01@openssh.com"};
+    auto expected = std::vector<std::string>{"rsa-sha2-512-cert-v01@openssh.com", "rsa-sha2-256-cert-v01@openssh.com"};
     EXPECT_EQ(expected, key_->signatureAlgorithmsForKeyType());
   } break;
   case KEY_ECDSA:

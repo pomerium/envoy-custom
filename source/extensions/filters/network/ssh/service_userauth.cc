@@ -14,17 +14,6 @@
 namespace Envoy::Extensions::NetworkFilters::GenericProxy::Codec {
 using namespace pomerium::extensions::ssh;
 
-const std::vector<key_params_t> SupportedUpstreamKeyParams = {
-  {"ssh-ed25519-cert-v01@openssh.com", KEY_ED25519, 256},
-  {"ecdsa-sha2-nistp256-cert-v01@openssh.com", KEY_ECDSA, 256},
-  {"ecdsa-sha2-nistp384-cert-v01@openssh.com", KEY_ECDSA, 384},
-  {"ecdsa-sha2-nistp521-cert-v01@openssh.com", KEY_ECDSA, 521},
-  {"rsa-sha2-512-cert-v01@openssh.com", KEY_RSA, 2048},
-  {"rsa-sha2-256-cert-v01@openssh.com", KEY_RSA, 2048},
-  {"ssh-mldsa44-ed25519-cert", KEY_MLDSA44_ED25519, 512},
-};
-const key_params_t DefaultUpstreamKeyParams = SupportedUpstreamKeyParams[0];
-
 void DownstreamUserAuthService::registerMessageHandlers(SshMessageDispatcher& dispatcher) {
   dispatcher.registerHandler(wire::SshMessageType::UserAuthRequest, this);
   dispatcher.registerHandler(wire::SshMessageType::UserAuthInfoResponse, this);

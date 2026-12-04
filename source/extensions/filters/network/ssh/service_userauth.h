@@ -14,6 +14,21 @@ namespace Envoy::Extensions::NetworkFilters::GenericProxy::Codec {
 static constexpr int MaxFailedAuthAttempts = 6; // DEFAULT_AUTH_FAIL_MAX (openssh/servconf.h)
 static constexpr int MaxAllowedAuthRequests = 40;
 
+// (algorithm, key type, key size in bits)
+using key_params_t = std::tuple<std::string, sshkey_types, uint32_t>;
+
+// Ordered by preference
+const std::vector<key_params_t> SupportedUpstreamKeyParams = {
+  {"ssh-mldsa44-ed25519-cert", KEY_MLDSA44_ED25519, 512},
+  {"ecdsa-sha2-nistp384-cert-v01@openssh.com", KEY_ECDSA, 384},
+  {"ssh-ed25519-cert-v01@openssh.com", KEY_ED25519, 256},
+  {"ecdsa-sha2-nistp256-cert-v01@openssh.com", KEY_ECDSA, 256},
+  {"ecdsa-sha2-nistp521-cert-v01@openssh.com", KEY_ECDSA, 521},
+  {"rsa-sha2-512-cert-v01@openssh.com", KEY_RSA, 2048},
+  {"rsa-sha2-256-cert-v01@openssh.com", KEY_RSA, 2048},
+};
+const key_params_t DefaultUpstreamKeyParams = SupportedUpstreamKeyParams[0];
+
 class UserAuthService : public virtual Service,
                         public Logger::Loggable<Logger::Id::filter> {
 public:
@@ -57,9 +72,6 @@ private:
   MonotonicTime auth_timer_start_;
   Envoy::Event::TimerPtr auth_timer_;
 };
-
-// (algorithm, key type, key size in bits)
-using key_params_t = std::tuple<std::string, sshkey_types, uint32_t>;
 
 class UpstreamUserAuthService final : public UserAuthService,
                                       public UpstreamService {
