@@ -1,0 +1,25 @@
+diff --git a/sshkey.c b/sshkey.c
+index dddfeb448..e21f1c552 100644
+--- a/sshkey.c
++++ b/sshkey.c
+@@ -451,7 +451,7 @@ sshkey_type_plain(int type)
+ }
+ 
+ /* Return the cert equivalent to a plain key type */
+-static int
++int
+ sshkey_type_certified(int type)
+ {
+ 	switch (type) {
+diff --git a/sshkey.h b/sshkey.h
+index 43dc94815..ad9b5c0d9 100644
+--- a/sshkey.h
++++ b/sshkey.h
+@@ -210,6 +210,7 @@ int	 sshkey_is_cert(const struct sshkey *);
+ int	 sshkey_is_sk(const struct sshkey *);
+ int	 sshkey_type_is_cert(int);
+ int	 sshkey_type_plain(int);
++int	 sshkey_type_certified(int);
+ 
+ /* Returns non-zero if key name match sigalgs pattern list. (handles RSA) */
+ int	 sshkey_match_keyname_to_sigalgs(const char *, const char *);

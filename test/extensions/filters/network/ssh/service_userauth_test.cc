@@ -1,6 +1,9 @@
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "source/extensions/filters/network/ssh/common.h"
+#include "source/extensions/filters/network/ssh/openssh.h"
 #include "test/test_common/utility.h"
-
+#include "absl/strings/str_replace.h"
 #include "source/extensions/filters/network/ssh/service_userauth.h"
 #include "test/extensions/filters/network/ssh/test_env_util.h"
 #include "test/extensions/filters/network/ssh/test_mocks.h"
@@ -957,125 +960,59 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedValidSignature) {
   wire::Message req;
   triggerUserAuthRequestMsg(&req);
 
-  verifySignature(session_id, req, "ssh-ed25519-cert-v01@openssh.com");
+  verifySignature(session_id, req, std::get<0>(DefaultUpstreamKeyParams)); // most preferred alg
 }
 
-TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEd25519) {
-  peer_ext_info_ = wire::ExtInfoMsg{};
-  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
-    .public_key_algorithms_accepted = string_list{
-      "ssh-ed25519",
-      "ecdsa-sha2-nistp256",
-      "ecdsa-sha2-nistp384",
-      "ecdsa-sha2-nistp521",
-      "rsa-sha2-512",
-      "rsa-sha2-256",
-    },
-  });
+class ServerSigAlgsTest : public testing::WithParamInterface<std::tuple<string_list, std::string>>, // (server-sig-algs list, expected alg)
+                          public UpstreamUserAuthServiceTest {
+public:
+  void SetUp() {
+    peer_ext_info_ = wire::ExtInfoMsg{};
+    peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
+      .public_key_algorithms_accepted = std::get<0>(GetParam()),
+    });
 
-  auto session_id = "SESSION-ID"_bytes;
-  EXPECT_CALL(*transport_, sessionId()).WillOnce(ReturnRef(session_id));
+    EXPECT_CALL(*transport_, sessionId())
+      .WillOnce(testing::ReturnRef(session_id_));
+  }
 
+  const bytes session_id_ = "SESSION-ID"_bytes;
+};
+
+TEST_P(ServerSigAlgsTest, TestServerSigAlgsOnServiceAccepted) {
   wire::Message req;
   triggerUserAuthRequestMsg(&req);
 
-  verifySignature(session_id, req, "ssh-ed25519-cert-v01@openssh.com");
+  verifySignature(session_id_, req, std::get<1>(GetParam()));
 }
 
-TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEcdsaP256) {
-  peer_ext_info_ = wire::ExtInfoMsg{};
-  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
-    .public_key_algorithms_accepted = string_list{
-      "ecdsa-sha2-nistp256",
-      "ecdsa-sha2-nistp384",
-      "ecdsa-sha2-nistp521",
-      "rsa-sha2-512",
-      "rsa-sha2-256",
-    },
-  });
-
-  auto session_id = "SESSION-ID"_bytes;
-  EXPECT_CALL(*transport_, sessionId()).WillOnce(ReturnRef(session_id));
-
-  wire::Message req;
-  triggerUserAuthRequestMsg(&req);
-
-  verifySignature(session_id, req, "ecdsa-sha2-nistp256-cert-v01@openssh.com");
-}
-
-TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEcdsaP384) {
-  peer_ext_info_ = wire::ExtInfoMsg{};
-  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
-    .public_key_algorithms_accepted = string_list{
-      "ecdsa-sha2-nistp384",
-      "ecdsa-sha2-nistp521",
-      "rsa-sha2-512",
-      "rsa-sha2-256",
-    },
-  });
-
-  auto session_id = "SESSION-ID"_bytes;
-  EXPECT_CALL(*transport_, sessionId()).WillOnce(ReturnRef(session_id));
-
-  wire::Message req;
-  triggerUserAuthRequestMsg(&req);
-
-  verifySignature(session_id, req, "ecdsa-sha2-nistp384-cert-v01@openssh.com");
-}
-
-TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsEcdsaP521) {
-  peer_ext_info_ = wire::ExtInfoMsg{};
-  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
-    .public_key_algorithms_accepted = string_list{
-      "ecdsa-sha2-nistp521",
-      "rsa-sha2-512",
-      "rsa-sha2-256",
-    },
-  });
-
-  auto session_id = "SESSION-ID"_bytes;
-  EXPECT_CALL(*transport_, sessionId()).WillOnce(ReturnRef(session_id));
-
-  wire::Message req;
-  triggerUserAuthRequestMsg(&req);
-
-  verifySignature(session_id, req, "ecdsa-sha2-nistp521-cert-v01@openssh.com");
-}
-
-TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsRsaSha512) {
-  peer_ext_info_ = wire::ExtInfoMsg{};
-  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
-    .public_key_algorithms_accepted = string_list{
-      "rsa-sha2-512",
-      "rsa-sha2-256",
-    },
-  });
-
-  auto session_id = "SESSION-ID"_bytes;
-  EXPECT_CALL(*transport_, sessionId()).WillOnce(ReturnRef(session_id));
-
-  wire::Message req;
-  triggerUserAuthRequestMsg(&req);
-
-  verifySignature(session_id, req, "rsa-sha2-512-cert-v01@openssh.com");
-}
-
-TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsRsaSha256) {
-  peer_ext_info_ = wire::ExtInfoMsg{};
-  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
-    .public_key_algorithms_accepted = string_list{
-      "rsa-sha2-256",
-    },
-  });
-
-  auto session_id = "SESSION-ID"_bytes;
-  EXPECT_CALL(*transport_, sessionId()).WillOnce(ReturnRef(session_id));
-
-  wire::Message req;
-  triggerUserAuthRequestMsg(&req);
-
-  verifySignature(session_id, req, "rsa-sha2-256-cert-v01@openssh.com");
-}
+INSTANTIATE_TEST_SUITE_P(
+  TestServerSigAlgs, ServerSigAlgsTest,
+  testing::ValuesIn([] {
+    std::vector<std::tuple<string_list, std::string>> values;
+    const auto allServerSigAlgs = SupportedSigningAlgorithms;
+    absl::BitGen rng;
+    for (size_t i = 0; i < SupportedUpstreamKeyParams.size(); i++) {
+      std::set<std::string> sigAlgsCopy{allServerSigAlgs.begin(), allServerSigAlgs.end()};
+      for (size_t j = 0; j < i; j++) {
+        auto n = sigAlgsCopy.erase(*openssh::certSigningAlgorithmToPlain(std::get<0>(SupportedUpstreamKeyParams[j])));
+        ASSERT(n == 1);
+      }
+      string_list serverSigAlgs{sigAlgsCopy.begin(), sigAlgsCopy.end()};
+      std::shuffle(serverSigAlgs.begin(), serverSigAlgs.end(), rng);
+      values.emplace_back(std::move(serverSigAlgs), std::get<0>(SupportedUpstreamKeyParams[i]));
+    }
+    return values;
+  }()),
+  TestParameterNames{[] {
+    string_list names;
+    for (size_t i = 0; i < SupportedUpstreamKeyParams.size(); i++) {
+      names.push_back(fmt::format("priority_{}_{}", i,
+                                  absl::StrReplaceAll(std::get<0>(SupportedUpstreamKeyParams[i]),
+                                                      {{"-"sv, "_"sv}, {"@openssh.com"sv, "_openssh"sv}})));
+    }
+    return names;
+  }()});
 
 TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsUnsupported) {
   // If the server-sig-algs extension is present but there is no overlap with
@@ -1101,7 +1038,7 @@ TEST_F(UpstreamUserAuthServiceTest, OnServiceAcceptedServerSigAlgsUnsupported) {
   wire::Message req;
   triggerUserAuthRequestMsg(&req);
 
-  verifySignature(session_id, req, "ssh-ed25519-cert-v01@openssh.com");
+  verifySignature(session_id, req, std::get<0>(DefaultUpstreamKeyParams));
 }
 
 TEST_F(UpstreamUserAuthServiceTest, HandleMessageUserAuthBannerChannelNormal) {
