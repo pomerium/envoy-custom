@@ -144,6 +144,7 @@ cc_library(
         "D_GNU_SOURCE",
         "WITH_OPENSSL=1",
         "USE_MLDSA",
+        "USE_SNTRUP761X25519",
     ],
     include_prefix = "openssh",
     includes = [

@@ -122,7 +122,7 @@ protected:
     result->exchange_hash = to_bytes(digest);
     result->shared_secret = to_bytes(shared_secret);
     result->signature = *sig;
-    result->hash = SHA256;
+    result->hash = hash_algorithm();
     result->shared_secret_encoding = shared_secret_encoding();
     result->server_ephemeral_pub_key = to_bytes(server_pub_key);
     // session id is not set here
@@ -155,7 +155,7 @@ protected:
     result->exchange_hash = to_bytes(digest);
     result->shared_secret = to_bytes(shared_secret);
     result->signature = signature;
-    result->hash = SHA256;
+    result->hash = hash_algorithm();
     result->shared_secret_encoding = shared_secret_encoding();
     result->server_ephemeral_pub_key = to_bytes(server_pub_key);
     // session id is not set here
