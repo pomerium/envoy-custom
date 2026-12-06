@@ -30,6 +30,7 @@ struct HandshakeMagics {
 
 enum HashFunction : int {
   SHA256 = SSH_DIGEST_SHA256,
+  SHA384 = SSH_DIGEST_SHA384,
   SHA512 = SSH_DIGEST_SHA512,
 };
 
@@ -170,6 +171,9 @@ public:
   virtual std::vector<std::pair<std::string, priority_t>> names() const PURE;
   virtual std::unique_ptr<KexAlgorithm> create(const HandshakeMagics* magics, const Algorithms* algs,
                                                const openssh::SSHKey* signer) const PURE;
+
+  static std::vector<std::pair<std::string, priority_t>>
+  makeNamesWithPriority(const std::initializer_list<std::string_view>& names, priority_t priority);
 };
 
 using KexAlgorithmFactoryRegistry = PriorityAwareFactoryRegistry<KexAlgorithmFactory,

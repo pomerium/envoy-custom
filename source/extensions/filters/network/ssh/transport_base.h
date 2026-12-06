@@ -9,8 +9,9 @@
 
 #include "source/extensions/filters/network/ssh/kex.h"
 #include "source/extensions/filters/network/ssh/kex_alg_curve25519.h"
-#include "source/extensions/filters/network/ssh/kex_alg_mlkem.h"
-#include "source/extensions/filters/network/ssh/kex_alg_sntrup761.h"
+#include "source/extensions/filters/network/ssh/kex_alg_hybrid_impl.h"
+// #include "source/extensions/filters/network/ssh/kex_alg_mlkem.h"
+// #include "source/extensions/filters/network/ssh/kex_alg_sntrup761.h"
 #include "source/extensions/filters/network/ssh/packet_cipher_aead.h"
 #include "source/extensions/filters/network/ssh/packet_cipher_etm.h"
 #include "source/extensions/filters/network/ssh/wire/packet.h"
@@ -77,7 +78,9 @@ public:
 
     algorithm_factories_.registerType<Curve25519Sha256KexAlgorithmFactory>();
     algorithm_factories_.registerType<Mlkem768x25519KexAlgorithmFactory>();
+    algorithm_factories_.registerType<Mlkem768nistp256KexAlgorithmFactory>();
     algorithm_factories_.registerType<Sntrup761x25519KexAlgorithmFactory>();
+    algorithm_factories_.registerType<Mlkem1024nistp384KexAlgorithmFactory>();
     cipher_factories_.registerType<Chacha20Poly1305CipherFactory>();
     cipher_factories_.registerType<AESGCM128CipherFactory>();
     cipher_factories_.registerType<AESGCM256CipherFactory>();

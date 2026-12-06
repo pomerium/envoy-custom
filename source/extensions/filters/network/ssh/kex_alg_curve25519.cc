@@ -1,7 +1,5 @@
 #include "source/extensions/filters/network/ssh/kex_alg_curve25519.h"
 
-#include <algorithm>
-
 #include "source/common/status.h"
 #include "source/extensions/filters/network/ssh/wire/messages.h"
 #include "source/extensions/filters/network/ssh/openssh.h"
