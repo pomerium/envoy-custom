@@ -20,6 +20,7 @@
 #include "source/extensions/filters/network/ssh/service_userauth.h"   // IWYU pragma: keep
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 
@@ -496,15 +497,15 @@ TEST_F(ServerTransportTest, InitialExtInfo) {
         ASSERT_EQ("0", ext.version);
       },
       [](const wire::ServerSigAlgsExtension& ext) {
-        ASSERT_EQ((string_list{
-                    "ssh-ed25519",
-                    "ecdsa-sha2-nistp256",
-                    "ecdsa-sha2-nistp384",
-                    "ecdsa-sha2-nistp521",
-                    "rsa-sha2-512",
-                    "rsa-sha2-256",
-                  }),
-                  ext.public_key_algorithms_accepted);
+        ASSERT_THAT(*ext.public_key_algorithms_accepted,
+                    testing::UnorderedElementsAre(
+                      "ssh-ed25519"s,
+                      "ecdsa-sha2-nistp256"s,
+                      "ecdsa-sha2-nistp384"s,
+                      "ecdsa-sha2-nistp521"s,
+                      "rsa-sha2-512"s,
+                      "rsa-sha2-256"s,
+                      "ssh-mldsa44-ed25519"s));
       },
       []<typename T>(const T&) {
         FAIL() << "unexpected extension: " << T::submsg_key << " (this test likely needs to be updated)";

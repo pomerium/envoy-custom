@@ -51,10 +51,6 @@
 /* Can't do comparisons on readv */
 /* #undef BROKEN_READV_COMPARISON */
 
-/* NetBSD read function is sometimes redirected, breaking atomicio comparisons
-   against it */
-/* #undef BROKEN_READ_COMPARISON */
-
 /* Needed for NeXT */
 /* #undef BROKEN_SAVED_UIDS */
 
@@ -367,6 +363,10 @@
    don't. */
 #define HAVE_DECL_HOWMANY 1
 
+/* Define to 1 if you have the declaration of 'htobe32', and to 0 if you
+   don't. */
+#define HAVE_DECL_HTOBE32 0
+
 /* Define to 1 if you have the declaration of 'htole64', and to 0 if you
    don't. */
 #define HAVE_DECL_HTOLE64 0
@@ -378,6 +378,10 @@
 /* Define to 1 if you have the declaration of 'INFINITY', and to 0 if you
    don't. */
 #define HAVE_DECL_INFINITY 1
+
+/* Define to 1 if you have the declaration of 'kSBXProfilePureComputation',
+   and to 0 if you don't. */
+#define HAVE_DECL_KSBXPROFILEPURECOMPUTATION 1
 
 /* Define to 1 if you have the declaration of 'le32toh', and to 0 if you
    don't. */
@@ -688,6 +692,9 @@
 /* Define to 1 if you have the 'getentropy' function. */
 #define HAVE_GETENTROPY 1
 
+/* Define to 1 if you have the 'getexecpath' function. */
+/* #undef HAVE_GETEXECPATH */
+
 /* Define to 1 if you have the 'getgrouplist' function. */
 #define HAVE_GETGROUPLIST 1
 
@@ -809,13 +816,13 @@
 #define HAVE_HEADER_AD 1
 
 /* Define to 1 if you have the 'HMAC_CTX_init' function. */
-#define HAVE_HMAC_CTX_INIT 1
+/* #undef HAVE_HMAC_CTX_INIT */
 
 /* Define if you have ut_host in utmp.h */
-/* #undef HAVE_HOST_IN_UTMP */
+#define HAVE_HOST_IN_UTMP 1
 
 /* Define if you have ut_host in utmpx.h */
-/* #undef HAVE_HOST_IN_UTMPX */
+#define HAVE_HOST_IN_UTMPX 1
 
 /* Define to 1 if you have the <iaf.h> header file. */
 /* #undef HAVE_IAF_H */
@@ -827,7 +834,7 @@
 /* #undef HAVE_ID_IN_UTMP */
 
 /* Define if you have ut_id in utmpx.h */
-/* #undef HAVE_ID_IN_UTMPX */
+#define HAVE_ID_IN_UTMPX 1
 
 /* Define to 1 if you have the <ifaddrs.h> header file. */
 #define HAVE_IFADDRS_H 1
@@ -1022,6 +1029,9 @@
 /* Define to 1 if you have the <net/route.h> header file. */
 #define HAVE_NET_ROUTE_H 1
 
+/* Define to 1 if you have the <net/tun/if_tun.h> header file. */
+/* #undef HAVE_NET_TUN_IF_TUN_H */
+
 /* Define if you are on NeXT */
 /* #undef HAVE_NEXT */
 
@@ -1050,11 +1060,20 @@
    pam_strerror */
 /* #undef HAVE_OLD_PAM */
 
+/* Define to 1 if you have the 'openat' function. */
+#define HAVE_OPENAT 1
+
 /* Define to 1 if you have the 'openlog_r' function. */
 /* #undef HAVE_OPENLOG_R */
 
 /* Define to 1 if you have the 'openpty' function. */
 #define HAVE_OPENPTY 1
+
+/* Define to 1 if you have the <openssl/configuration.h> header file. */
+/* #undef HAVE_OPENSSL_CONFIGURATION_H */
+
+/* Define to 1 if you have the <openssl/opensslconf.h> header file. */
+/* #undef HAVE_OPENSSL_OPENSSLCONF_H */
 
 /* Define to 1 if you have the 'OpenSSL_version' function. */
 #define HAVE_OPENSSL_VERSION 1
@@ -1808,26 +1827,17 @@
 /* Define if EVP_DigestUpdate returns void */
 /* #undef OPENSSL_EVP_DIGESTUPDATE_VOID */
 
-/* OpenSSL has ECC */
-#define OPENSSL_HAS_ECC 1
-
 /* libcrypto has ed25519 support */
 #define OPENSSL_HAS_ED25519 1
 
-/* libcrypto has NID_X9_62_prime256v1 */
-#define OPENSSL_HAS_NISTP256 1
-
-/* libcrypto has NID_secp384r1 */
-#define OPENSSL_HAS_NISTP384 1
-
-/* libcrypto has NID_secp521r1 */
-#define OPENSSL_HAS_NISTP521 1
-
-/* libcrypto is missing AES 192 and 256 bit functions */
-/* #undef OPENSSL_LOBOTOMISED_AES */
-
 /* Define if you want the OpenSSL internally seeded PRNG only */
 #define OPENSSL_PRNG_ONLY 1
+
+/* BoringSSL/AWS-LC does not provide this */
+/* #undef OPENSSL_RSA_MAX_PUBEXP_BITS */
+
+/* BoringSSL/AWS-LC does not provide this */
+/* #undef OPENSSL_RSA_SMALL_MODULUS_BITS */
 
 /* Define to the address where bug reports for this package should be sent. */
 #define PACKAGE_BUGREPORT "openssh-unix-dev@mindrot.org"
@@ -1939,6 +1949,10 @@
 /* Use audit debugging module */
 /* #undef SSH_AUDIT_EVENTS */
 
+/* Define if shadow password sp_inact is interpreted as the number of days
+   after password expiry to lock an account */
+/* #undef SSH_INACT_STYLE_DAYS_AFTER_EXPIRY */
+
 /* Windows is sensitive to read buffer size */
 /* #undef SSH_IOBUFSZ */
 
@@ -1989,6 +2003,9 @@
 /* Define this if you want to use libkafs' AFS support */
 /* #undef USE_AFS */
 
+/* Enable brainpool */
+/* #undef USE_BRAINPOOLP256R1 */
+
 /* Use BSM audit module */
 /* #undef USE_BSM_AUDIT */
 
@@ -2033,6 +2050,9 @@
 
 /* Define if you want to enable AIX4's authenticate function */
 /* #undef WITH_AIXAUTHENTICATE */
+
+/* Use the asynchronous resolver API */
+/* #undef WITH_ASR */
 
 /* Define if you have/want arrays (cluster-wide session management, not C
    arrays) */

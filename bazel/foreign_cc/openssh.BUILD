@@ -77,6 +77,7 @@ cc_library(
         "fatal.c",
         "hmac.c",
         "krl.c",
+        "libcrux-mlkem-mldsa.c",
         "log.c",
         "mac.c",
         "match.c",
@@ -90,6 +91,7 @@ cc_library(
         "ssh-ecdsa-sk.c",
         "ssh-ed25519.c",
         "ssh-ed25519-sk.c",
+        "ssh-mldsa-eddsa.c",
         "ssh-pkcs11.c",
         "ssh-rsa.c",
         "ssh-sk-null.c",
@@ -141,6 +143,7 @@ cc_library(
         "D_DEFAULT_SOURCE",
         "D_GNU_SOURCE",
         "WITH_OPENSSL=1",
+        "USE_MLDSA",
     ],
     include_prefix = "openssh",
     includes = [
