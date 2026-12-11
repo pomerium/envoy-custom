@@ -73,9 +73,16 @@ def _extension_cc_binary_impl(ctx):
         target_file = ctx.attr.target[0][DefaultInfo].files.to_list()[0],
         output = output,
     )
+
     return [
         DefaultInfo(
             files = depset(direct = [output]),
+        ),
+        # https://bazel.build/extending/rules#code-coverage
+        coverage_common.instrumented_files_info(
+            ctx,
+            dependency_attributes = ["target"],
+            source_attributes = ["sources"],
         ),
     ]
 
@@ -86,6 +93,7 @@ extension_cc_binary = rule(
             allow_single_file = True,
             cfg = _disable_fission_transition,
         ),
+        "sources": attr.label_list(allow_files = [".cc", ".h"]),
         "_allowlist_function_transition": attr.label(
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
         ),
@@ -129,6 +137,7 @@ def _cc_dynamic_extension(
     )
     cc_library(
         name = _name + "_deps_lib",
+        copts = copts,
         visibility = visibility,
         testonly = testonly,
         deps = host_deps + builtin_host_deps + header_only_deps,
@@ -185,6 +194,7 @@ def _cc_dynamic_extension(
     extension_cc_binary(
         name = name,
         target = _name,
+        sources = hdrs + srcs,
         testonly = testonly,
         tags = tags,
     )
