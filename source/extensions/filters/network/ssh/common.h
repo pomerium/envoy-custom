@@ -77,6 +77,10 @@ static const std::unordered_set<std::string> AEADCiphers = {
   CipherChacha20Poly1305,
 };
 
+inline bool isPostQuantumKexAlg(std::string_view alg) {
+  return alg.contains("mlkem") || alg.contains("sntrup");
+}
+
 struct DirectionAlgorithms {
   std::string cipher;
   std::string mac;

@@ -243,10 +243,42 @@ void SshClientTransport::forwardHeader(wire::Message&& msg, FrameTags tags) {
 }
 
 void SshClientTransport::onKexCompleted(std::shared_ptr<KexResult> kex_result, bool initial_kex) {
-  TransportBase::onKexCompleted(std::move(kex_result), initial_kex);
+  TransportBase::onKexCompleted(kex_result, initial_kex);
 
   if (!initial_kex) {
     return;
+  }
+
+  if (!isPostQuantumKexAlg(kex_result->algorithms.kex)) {
+    if (isPostQuantumKexAlg(auth_info_->downstream_kex_alg)) {
+      forward(wire::UserAuthBannerMsg{
+        .message = fmt::format(R"(
+** WARNING: the connection from your client to Pomerium is using a post-quantum
+** key exchange algorithm, but the connection from Pomerium to the upstream server
+** is not. This session may be vulnerable to "store now, decrypt later" attacks.
+** The upstream server may need to be upgraded. See https://openssh.com/pq.html
+**
+** Downstream connection (client) is using: {}
+** Upstream connection (server) is using:   {}
+
+)",
+                               auth_info_->downstream_kex_alg, kex_result->algorithms.kex),
+      });
+    } else {
+      forward(wire::UserAuthBannerMsg{
+        .message = fmt::format(R"(
+** WARNING: neither your connection to Pomerium nor the connection from Pomerium
+** to the upstream server is using a post-quantum key exchange algorithm. This
+** session may be vulnerable to "store now, decrypt later" attacks. The upstream
+** server may need to be upgraded. See https://openssh.com/pq.html
+**
+** Downstream connection (client) is using: {}
+** Upstream connection (server) is using:   {}
+
+)",
+                               auth_info_->downstream_kex_alg, kex_result->algorithms.kex),
+      });
+    }
   }
 
   // send ext_info if we have it and the server supports it (only after the initial key exchange)

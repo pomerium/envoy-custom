@@ -60,6 +60,7 @@ struct AuthInfo : public StreamInfo::FilterState::Object {
   stream_id_t stream_id{}; // unique stream id for both connections
   ChannelMode channel_mode{};
   HandoffInfo handoff_info;
+  std::string downstream_kex_alg;
   std::optional<wire::ExtInfoMsg> downstream_ext_info;
   std::optional<wire::ExtInfoMsg> upstream_ext_info;
   std::unique_ptr<pomerium::extensions::ssh::AllowResponse> allow_response;

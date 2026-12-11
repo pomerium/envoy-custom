@@ -381,6 +381,7 @@ pomerium::extensions::ssh::InternalCLIModeHint SshServerTransport::modeHint() co
 
 void SshServerTransport::initUpstream(AuthInfoSharedPtr auth_info) {
   auth_info->server_version = server_version_;
+  auth_info->downstream_kex_alg = kex_result_->algorithms.kex;
   bool first_init = (auth_info_ == nullptr);
   auth_info_ = auth_info;
   auto& filterState = callbacks_->connection()->streamInfo().filterState();
