@@ -68,7 +68,7 @@ _disable_fission_transition = transition(
 )
 
 def _extension_cc_binary_impl(ctx):
-    output = ctx.actions.declare_file(ctx.label.name + ".so")
+    output = ctx.actions.declare_file(ctx.label.name.removesuffix("_no_internal_api_deps") + ".so")
     ctx.actions.symlink(
         target_file = ctx.attr.target[0][DefaultInfo].files.to_list()[0],
         output = output,
@@ -103,7 +103,7 @@ def _internal_api_deps_targets(targets):
         ]
     return out
 
-def cc_dynamic_extension(
+def _cc_dynamic_extension(
         name,
         srcs = [],
         hdrs = [],
@@ -112,17 +112,20 @@ def cc_dynamic_extension(
         internal_api_deps = [],
         host_deps = [],
         testonly = 0,
+        tags = [],
         visibility = ["//visibility:public"]):
     _name = "_" + name
     _filter_static_libs(
         name = _name + "_proto_generated_libs",
         srcs = _internal_api_deps_targets(internal_api_deps),
         testonly = testonly,
+        tags = tags,
     )
     _filter_generated_hdrs(
         name = _name + "_proto_generated_hdrs",
         srcs = _internal_api_deps_targets(internal_api_deps),
         testonly = testonly,
+        tags = tags,
     )
     cc_library(
         name = _name + "_deps_lib",
@@ -131,6 +134,7 @@ def cc_dynamic_extension(
         deps = host_deps + builtin_host_deps + header_only_deps,
         linkstatic = True,
         alwayslink = True,
+        tags = tags,
     )
     cc_library(
         name = _name + "_lib",
@@ -141,6 +145,7 @@ def cc_dynamic_extension(
             "-fvisibility=hidden",
             "-fPIC",
         ],
+        tags = tags,
         testonly = testonly,
         features = ["prefer_pic_for_opt_binaries"],
         linkstatic = True,
@@ -158,6 +163,7 @@ def cc_dynamic_extension(
             "-fPIC",
         ],
         testonly = testonly,
+        tags = tags,
         deps = [
             "@pomerium_envoy//source/common/dynamic_extensions:version_ref_lib",
 
@@ -180,4 +186,39 @@ def cc_dynamic_extension(
         name = name,
         target = _name,
         testonly = testonly,
+        tags = tags,
+    )
+
+def cc_dynamic_extension(
+        name,
+        srcs = [],
+        hdrs = [],
+        copts = [],
+        header_only_deps = [],
+        internal_api_deps = [],
+        host_deps = [],
+        testonly = 0,
+        visibility = ["//visibility:public"]):
+    _cc_dynamic_extension(
+        name = name,
+        srcs = srcs,
+        hdrs = hdrs,
+        copts = copts,
+        header_only_deps = header_only_deps,
+        internal_api_deps = internal_api_deps,
+        host_deps = host_deps,
+        testonly = testonly,
+        visibility = visibility,
+    )
+    _cc_dynamic_extension(
+        name = name + "_no_internal_api_deps",
+        srcs = srcs,
+        hdrs = hdrs,
+        copts = copts,
+        header_only_deps = header_only_deps,
+        internal_api_deps = [],
+        host_deps = host_deps + [dep + ":pkg_cc_proto" for dep in internal_api_deps],
+        testonly = testonly,
+        visibility = visibility,
+        tags = ["manual"],
     )

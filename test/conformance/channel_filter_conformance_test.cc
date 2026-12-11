@@ -1,7 +1,6 @@
 #include "api/extensions/bootstrap/dynamic_extension_loader/dynamic_extension_loader.pb.h"
 #include "source/extensions/filters/network/ssh/channel_filter.h"
 #include "source/extensions/filters/network/ssh/wire/messages.h"
-#include "test/conformance/channel_filter_conformance_test_util.h"
 #include "test/extensions/filters/network/ssh/ssh_connection_driver.h"
 #include "test/extensions/filters/network/ssh/ssh_task.h"
 #include "test/test_common/status_utility.h"
@@ -311,6 +310,12 @@ protected:
     }
     return testing::AssertionResult(true);
   }
+  void onMessageForwarded(ChannelFilterCallbacks& filter_callbacks, TestChannelFilter& test_filter, const wire::Message& message) override {
+    absl::ReaderMutexLock lock(event_listeners_mu_);
+    for (auto& listener : event_listeners_) {
+      listener->onMessageForwarded(filter_callbacks, test_filter, message);
+    }
+  }
 
   SshIntegrationTestApi& api() override {
     return *this;
@@ -386,9 +391,14 @@ protected:
     return driver;
   }
 
-  virtual SshFakeUpstreamHandlerOpts NewFakeUpstreamHandlerOpts() {
-    auto onChannelOpenRequest = [](wire::ChannelOpenMsg&) -> ChannelMsgHandlerFunc {
-      return [&](wire::ChannelMessage&& msg, ChannelCallbacks& callbacks) -> absl::Status {
+  struct TestOpts {
+    std::vector<bytes> sendBytesOnExec;
+  };
+
+  virtual SshFakeUpstreamHandlerOpts NewFakeUpstreamHandlerOpts(TestOpts opts = {}) {
+    auto sharedOpts = std::make_shared<TestOpts>(std::move(opts));
+    auto onChannelOpenRequest = [sharedOpts](wire::ChannelOpenMsg&) -> ChannelMsgHandlerFunc {
+      return [sharedOpts, sent_close = std::make_shared<bool>(false)](wire::ChannelMessage&& msg, ChannelCallbacks& callbacks) -> absl::Status {
         return msg.visit(
           [&](wire::ChannelRequestMsg& msg) {
             return msg.request.visit(
@@ -403,6 +413,12 @@ protected:
                 callbacks.sendMessageLocal(wire::ChannelSuccessMsg{
                   .recipient_channel = callbacks.channelId(),
                 });
+                for (const auto& chunk : sharedOpts->sendBytesOnExec) {
+                  callbacks.sendMessageLocal(wire::ChannelDataMsg{
+                    .recipient_channel = callbacks.channelId(),
+                    .data = chunk,
+                  });
+                }
                 return absl::OkStatus();
               },
               [&](wire::ShellChannelRequestMsg&) {
@@ -422,10 +438,23 @@ protected:
             });
             return absl::OkStatus();
           },
+          [&](wire::ChannelEOFMsg&) {
+            // in this test the client sends eof to trigger upstream channel close
+            if (!*sent_close) {
+              *sent_close = true;
+              callbacks.sendMessageLocal(wire::ChannelCloseMsg{
+                .recipient_channel = callbacks.channelId(),
+              });
+            }
+            return absl::OkStatus();
+          },
           [&](wire::ChannelCloseMsg&) {
-            callbacks.sendMessageLocal(wire::ChannelCloseMsg{
-              .recipient_channel = callbacks.channelId(),
-            });
+            if (!*sent_close) {
+              *sent_close = true;
+              callbacks.sendMessageLocal(wire::ChannelCloseMsg{
+                .recipient_channel = callbacks.channelId(),
+              });
+            }
             return absl::OkStatus();
           },
           [&](auto&) {
@@ -437,6 +466,44 @@ protected:
     return SshFakeUpstreamHandlerOpts{
       .on_channel_open_request = onChannelOpenRequest,
     };
+  }
+
+  AssertionResult CloseChannels(std::list<Tasks::Channel>& channels,
+                                std::vector<std::pair<SshConnectionDriver&, UntypedTaskCallbacksHandle&>>& task_handles,
+                                CloseMethod close_method) {
+    std::vector<std::pair<SshConnectionDriver&, UntypedTaskCallbacksHandle&>> handles2;
+
+    for (auto [channel, kv] : std::views::zip(channels, task_handles)) {
+      if (channel.failed) {
+        continue;
+      }
+      auto& driver = kv.first;
+      switch (close_method) {
+      case ChannelCloseByDownstream:
+        handles2.emplace_back(
+          driver,
+          driver.createTask<Tasks::SendChannelCloseAndWait>()
+            .start(channel));
+        break;
+      case ChannelCloseByUpstream:
+        handles2.emplace_back(
+          driver,
+          driver.createTask<Tasks::SendChannelEOF>()
+            .then(driver.createTask<Tasks::WaitForChannelCloseByPeer>())
+            .start(channel));
+        break;
+      case ServerShutdown:
+        handles2.emplace_back(
+          driver,
+          driver.createTask<Tasks::WaitForChannelCloseByPeer>()
+            .start(channel));
+        test_server_->server().dispatcher().post([server = &test_server_->server()] {
+          server->shutdown();
+        });
+        break;
+      }
+    }
+    return SshConnectionDriver::waitAll(std::move(handles2));
   }
 
   std::unique_ptr<ChannelFilterConformanceTestConfig> config_;
@@ -452,24 +519,13 @@ TEST_F(ChannelFilterConformanceTest, BasicStartup) {
   config_->setTestParams({
     .num_downstream_clients = NumClients(0),
     .num_channel_open_requests_per_client = NumChannels(0),
-    .channel_data_mode = Bidirectional,
     .close_method = ServerShutdown,
   });
   initialize();
   finalize();
 }
 
-// Things to test
-// - create <1-4> clients with <1-4> shell channel(s) each, send channel data <c->s|c<-s|c<->s>, close <from client side|from server side|by shutdown>
-// - client attempts <1-4> times to create a session channel but server rejects the channel open
-// - client attempts <1-4> times to create a <shell|exec|subsystem> channel but server rejects the channel open
-// - client attempts to send a second <shell|exec|subsystem> channel request after the first is accepted, which should be rejected by the upstream
-// - client sends several channel requests in sequence before the server responds (this should check that the filter is tracking which request each reply corresponds to)
-
-// Filter test options:
-// - whether or not the filter allows multiple sessions
-
-class ChannelFilterConformanceTestNormalSession : public testing::WithParamInterface<std::tuple<NumClients, NumChannels, ChannelDataMode, CloseMethod>>,
+class ChannelFilterConformanceTestNormalSession : public testing::WithParamInterface<std::tuple<NumClients, NumChannels, CloseMethod>>,
                                                   public ChannelFilterConformanceTest {
 public:
   ChannelFilterConformanceTestNormalSession()
@@ -487,73 +543,11 @@ public:
   TestParams params_{
     .num_downstream_clients = std::get<NumClients>(GetParam()),
     .num_channel_open_requests_per_client = std::get<NumChannels>(GetParam()),
-    .channel_data_mode = std::get<ChannelDataMode>(GetParam()),
     .close_method = std::get<CloseMethod>(GetParam()),
   };
 };
 
-class SendAndReceiveChannelData : public Task<SendAndReceiveChannelData, Tasks::Channel, Tasks::Channel> {
-public:
-  explicit SendAndReceiveChannelData(const bytes& expected, size_t num_chunks)
-      : expected_data_(to_string(expected)) {
-    chunks_ = randomChunks(expected, num_chunks);
-  }
-  void start(Tasks::Channel channel) override {
-    channel_ = channel;
-    setChannelFilter(channel);
-    callbacks_->setTimeout(default_timeout_);
-
-    if (!chunks_.empty()) {
-      callbacks_->loopWhile(std::chrono::milliseconds{0}, [this] -> bool {
-        callbacks_->sendMessage(wire::ChannelDataMsg{
-          .recipient_channel = channel_.remote_id,
-          .data = chunks_[chunks_index_++],
-        });
-        return chunks_index_ < chunks_.size();
-      });
-    }
-  }
-  MiddlewareResult onMessageReceived(wire::Message& msg) override {
-    return msg.visit(
-      [&](const wire::ChannelDataMsg& data) {
-        recv_buffer_.add(data.data->data(), data.data->size());
-        if (recv_buffer_.length() >= expected_data_.length()) {
-          checkBuffers();
-        }
-        return Break;
-      },
-      [&](const wire::ChannelCloseMsg&) {
-        taskFailure(absl::InternalError("channel closed before all data was received"));
-        return Break;
-      },
-      [&](const wire::ChannelEOFMsg&) {
-        taskFailure(absl::InternalError("got channel EOF before all data was received"));
-        return Break;
-      },
-      [&](const auto&) {
-        return Continue;
-      });
-  }
-
-  void checkBuffers() {
-    auto actual = recv_buffer_.toString();
-    for (size_t i = 0; i < actual.size(); i++) {
-      if (expected_data_[i] != actual[i]) {
-        taskFailure(absl::InvalidArgumentError(fmt::format(
-          "actual data does not match expected data. mismatch occurred at index {} (expected={}, actual={})", i, expected_data_[i], actual[i])));
-        return;
-      }
-    }
-    taskSuccess(channel_);
-  }
-  const std::string expected_data_;
-  std::vector<bytes> chunks_;
-  size_t chunks_index_{0};
-  Tasks::Channel channel_;
-  Envoy::Buffer::OwnedImpl recv_buffer_;
-};
-
-TEST_P(ChannelFilterConformanceTestNormalSession, TestNoShell) {
+TEST_P(ChannelFilterConformanceTestNormalSession, TestExec) {
   initialize();
 
   std::vector<std::shared_ptr<SshConnectionDriver>> drivers;
@@ -564,23 +558,45 @@ TEST_P(ChannelFilterConformanceTestNormalSession, TestNoShell) {
     drivers.push_back(*d);
   }
 
+  auto expectedData = randomBytes(randomInt<size_t>(4096, 16384), 'A', 'z');
   for (auto& driver : drivers) {
-    EXPECT_TRUE(listenForSshConnection(NewFakeUpstreamHandlerOpts(), 0));
+    EXPECT_TRUE(listenForSshConnection(
+      NewFakeUpstreamHandlerOpts({
+        .sendBytesOnExec = randomChunks(expectedData, randomInt<size_t>(100, 200)),
+      }),
+      0));
     EXPECT_TRUE(WaitForUserAuthWithFilter(driver));
   }
 
   ASSERT_FALSE(HasFailure());
 
+  std::list<Tasks::Channel> channels;
   std::vector<std::pair<SshConnectionDriver&, UntypedTaskCallbacksHandle&>> handles;
+
   for (auto& driver : drivers) {
     for (int i = 0; i < params_.num_channel_open_requests_per_client; i++)
-      handles.push_back({*driver, driver->createTask<Tasks::OpenSessionChannel>(i++)
-                                    .then(driver->createTask<SendAndReceiveChannelData>(randomBytes(randomInt<size_t>(4096, 16384), 'A', 'z'),
-                                                                                        randomInt<size_t>(100, 200))
-                                            .then(driver->createTask<Tasks::SendChannelCloseAndWait>()))
-                                    .start()});
+      if (i == 0 || (config_->properties() & ChannelFilterConformanceTestConfig::FilterDisallowsMultipleSessions) == 0) {
+        auto execRequest = wire::ExecChannelRequestMsg{
+          .command = "test"s,
+        };
+        handles.emplace_back(
+          *driver,
+          driver->createTask<Tasks::OpenSessionChannel>(i + 1)
+            .saveOutput(&channels.emplace_back())
+            .then(driver->createTask<Tasks::SendChannelRequestAndWait>(execRequest)
+                    .then(driver->createTask<Tasks::ReceiveChannelData>(expectedData)))
+            .start());
+      } else {
+        handles.emplace_back(
+          *driver,
+          driver->createTask<Tasks::OpenSessionChannel>(i + 1, Tasks::ExpectSuccess(false))
+            .start());
+      }
   }
   ASSERT_TRUE(SshConnectionDriver::waitAll(std::move(handles)));
+
+  ASSERT_TRUE(CloseChannels(channels, handles, params_.close_method));
+
   for (auto& driver : drivers) {
     EXPECT_TRUE(driver->disconnect());
   }
@@ -606,21 +622,42 @@ TEST_P(ChannelFilterConformanceTestNormalSession, TestShell) {
 
   ASSERT_FALSE(HasFailure());
 
+  std::list<Tasks::Channel> channels; // using list here for stable pointers
   std::vector<std::pair<SshConnectionDriver&, UntypedTaskCallbacksHandle&>> handles;
+
   for (auto& driver : drivers) {
-    for (int i = 0; i < params_.num_channel_open_requests_per_client; i++)
-      handles.push_back({
-        *driver,
-        driver->createTask<Tasks::OpenSessionChannel>(i++)
-          .then(driver->createTask<Tasks::RequestPTY>()
-                  .then(driver->createTask<Tasks::RequestShell>()
-                          .then(driver->createTask<SendAndReceiveChannelData>(randomBytes(randomInt<size_t>(4096, 16384), 'A', 'z'),
-                                                                              randomInt<size_t>(100, 200))
-                                  .then(driver->createTask<Tasks::SendChannelCloseAndWait>()))))
-          .start(),
-      });
+    for (int i = 0; i < params_.num_channel_open_requests_per_client; i++) {
+      auto ptyRequest = wire::PtyReqChannelRequestMsg{
+        .term_env = "xterm-256color"s,
+        .width_columns = 80,
+        .height_rows = 24,
+      };
+      auto shellRequest = wire::ShellChannelRequestMsg{};
+
+      if (i == 0 || (config_->properties() & ChannelFilterConformanceTestConfig::FilterDisallowsMultipleSessions) == 0) {
+        handles.emplace_back(
+          *driver,
+          driver->createTask<Tasks::OpenSessionChannel>(i + 1)
+            .saveOutput(&channels.emplace_back())
+            .then(driver->createTask<Tasks::SendChannelRequestAndWait>(ptyRequest)
+                    .then(driver->createTask<Tasks::SendChannelRequestAndWait>(shellRequest)
+                            .then(driver->createTask<Tasks::SendAndReceiveChannelData>(randomBytes(randomInt<size_t>(4096, 16384), 'A', 'z'),
+                                                                                       randomInt<size_t>(10, 20)))))
+            .start());
+      } else {
+        handles.emplace_back(
+          *driver,
+          driver->createTask<Tasks::OpenSessionChannel>(i + 1, Tasks::ExpectSuccess(false))
+            .saveOutput(&channels.emplace_back())
+            .start());
+      }
+    }
   }
+
   ASSERT_TRUE(SshConnectionDriver::waitAll(std::move(handles)));
+
+  ASSERT_TRUE(CloseChannels(channels, handles, params_.close_method));
+
   for (auto& driver : drivers) {
     EXPECT_TRUE(driver->disconnect());
   }
@@ -628,7 +665,25 @@ TEST_P(ChannelFilterConformanceTestNormalSession, TestShell) {
   finalize();
 }
 
+// Things to test
+// - create <1-4> clients with <1-4> shell channel(s) each, send channel data <c->s|c<-s|c<->s>, close <from client side|from server side|by shutdown>
+// - client attempts <1-4> times to create a session channel but server rejects the channel open
+// - client attempts <1-4> times to create a <shell|exec|subsystem> channel but server rejects the channel open
+// - client attempts to send a second <shell|exec|subsystem> channel request after the first is accepted, which should be rejected by the upstream
+// - client sends several channel requests in sequence before the server responds (this should check that the filter is tracking which request each reply corresponds to)
+
+// Filter test options:
+// - whether or not the filter allows multiple sessions
+
 INSTANTIATE_TEST_SUITE_P(ChannelFilterConformanceTestNormalSessionTest, ChannelFilterConformanceTestNormalSession,
-                         testing::Values(std::tuple{NumClients(4), NumChannels(1), DownstreamToUpstreamOnly, ChannelCloseByDownstream}));
+                         testing::Combine(
+                           testing::Range(NumClients(1), NumClients(5)),
+                           testing::Values(NumChannels(1), NumChannels(2), NumChannels(5)),
+                           testing::Values(ChannelCloseByDownstream, ChannelCloseByUpstream, ServerShutdown)),
+                         [](const testing::TestParamInfo<std::tuple<NumClients, NumChannels, CloseMethod>>& info) {
+                           return fmt::format("{}_{}_{}", std::to_underlying(std::get<0>(info.param)),
+                                              std::to_underlying(std::get<1>(info.param)),
+                                              std::get<2>(info.param));
+                         });
 } // namespace test
 } // namespace Envoy::Extensions::NetworkFilters::GenericProxy::Codec

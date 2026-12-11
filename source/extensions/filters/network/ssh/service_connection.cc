@@ -588,6 +588,7 @@ void ConnectionService::ChannelCallbacksImpl::preempt(absl::Status err) {
               streamId(), channel_id_, local_peer_);
     sendMessageLocal(wire::ChannelOpenFailureMsg{
       .recipient_channel = channel_id_,
+      .description = std::string(err.message()),
     });
     // At this point the Channel and ChannelCallbacks are both deleted
   }

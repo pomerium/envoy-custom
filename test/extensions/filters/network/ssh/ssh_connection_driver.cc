@@ -394,24 +394,13 @@ AssertionResult SshConnectionDriver::waitAll(std::vector<std::pair<SshConnection
     return AssertionResult(true);
   }
   auto dispatcher = driver_handle_pairs[0].first.connectionDispatcher().ptr();
-  auto minTimeout = driver_handle_pairs[0].first.defaultTimeout();
   for (auto& [driver, _] : driver_handle_pairs) {
-    minTimeout = std::min(minTimeout, driver.defaultTimeout());
     if (driver.connectionDispatcher().ptr() != dispatcher) {
       return AssertionResult(false) << "test bug: drivers passed to waitAll do not have the same connection dispatcher";
     }
   }
 
-  bool timed_out{};
   bool completed{};
-  auto timeout = dispatcher->createTimer([dispatcher, &timed_out] {
-    timed_out = true;
-    dispatcher->exit();
-  });
-  // Set the wait timeout higher than the task timeout to prevent the two timeouts racing. The task
-  // should time out first
-  timeout->enableTimer(minTimeout + minTimeout / 2);
-
   std::atomic<size_t> waitCount{driver_handle_pairs.size()};
 
   for (auto& [driver, handle] : driver_handle_pairs) {
@@ -441,19 +430,19 @@ AssertionResult SshConnectionDriver::waitAll(std::vector<std::pair<SshConnection
     return AssertionResult(!testing::Test::HasFailure());
   }
 
-  // Run the dispatcher and wait until all tasks complete
+  // Run the dispatcher and wait until all tasks complete.
+
+  // NB: we must wait until all drivers actually complete their tasks, and cannot short circuit if
+  // one of them fails. When a call to the regular driver.wait() method returns, it is implied that
+  // the driver is no longer running a task and the task objects will no longer receive callbacks.
   while (true) {
     dispatcher->run(Envoy::Event::Dispatcher::RunType::RunUntilExit);
     if (completed) {
-      timeout->disableTimer();
       if (!testing::Test::HasFailure()) {
         // If everything succeeded, run the dispatcher again to flush any pending events
         dispatcher->run(Envoy::Event::Dispatcher::RunType::NonBlock);
       }
       return AssertionResult(!testing::Test::HasFailure());
-    }
-    if (timed_out) {
-      return AssertionResult(false) << "timed out waiting for tasks to be completed";
     }
     // spurious wakeup
   }
@@ -487,8 +476,9 @@ SshConnectionDriver::TaskCallbacksImpl::TaskCallbacksImpl(SshConnectionDriver& d
 }
 
 void SshConnectionDriver::TaskCallbacksImpl::taskSuccess(std::any output, std::function<void(const std::any&, void*)> apply_fn) {
+  RELEASE_ASSERT(!task_success_or_failure_called_, "");
+  task_success_or_failure_called_ = true;
   ENVOY_LOG(trace, "task success (name: {})", task_->name());
-  RELEASE_ASSERT(!testing::Test::HasFailure(), "");
   if (timeout_timer_ != nullptr) {
     timeout_timer_->disableTimer();
   }
@@ -499,14 +489,26 @@ void SshConnectionDriver::TaskCallbacksImpl::taskSuccess(std::any output, std::f
   for (void* ptr : output_ptrs_) {
     apply_fn(output, ptr);
   }
-  for (auto* next : start_after_) {
-    next->start(output);
+  auto testHasFailure = testing::Test::HasFailure();
+  if (testHasFailure && !start_after_.empty()) {
+    ENVOY_LOG(error, "test failures occurred, remaining tasks will be skipped");
+  }
+  if (!testHasFailure) {
+    for (auto* next : start_after_) {
+      next->start(output);
+    }
   }
   moveBetweenLists(parent_.active_tasks_, parent_.completed_tasks_);
-  token_.reset();
+  if (testHasFailure) {
+    setTokenRecursive(*this, nullptr);
+  } else {
+    token_.reset();
+  }
 }
 
 void SshConnectionDriver::TaskCallbacksImpl::taskFailure(absl::Status stat) {
+  RELEASE_ASSERT(!task_success_or_failure_called_, "");
+  task_success_or_failure_called_ = true;
   ENVOY_LOG(trace, "task failure (name: {}, err: {})", task_->name(), stat);
   if (timeout_timer_ != nullptr) {
     timeout_timer_->disableTimer();

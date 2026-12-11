@@ -70,6 +70,7 @@ struct Channel {
   uint32_t upstream_max_packet_size;
 
   bool initialized{};
+  bool failed{};
 };
 } // namespace Tasks
 
@@ -504,6 +505,7 @@ public:
           taskSuccess(Tasks::Channel{
             .local_id = local_channel_id_,
             .remote_id = channel_id_error,
+            .failed = true,
           });
         }
         return Break;
@@ -559,14 +561,16 @@ public:
   const uint32_t local_channel_id_;
 };
 
-class ChannelRequest : public Task<ChannelRequest, Channel, Channel> {
+class SendChannelRequestAndWait : public Task<SendChannelRequestAndWait, Channel, Channel> {
 public:
   template <typename T>
-    requires (decltype(wire::ChannelRequestMsg::request)::has_option<T>())
-  ChannelRequest(T&& request, bool want_reply, ExpectSuccess expect_success = ExpectSuccess(true))
-      : request_({.want_reply = want_reply,
-                  .request = std::forward<T>(request)}),
-        expect_success_(expect_success) {}
+    requires (decltype(wire::ChannelRequestMsg::request)::has_option<std::decay_t<T>>())
+  SendChannelRequestAndWait(const T& request, ExpectSuccess expect_success = ExpectSuccess(true))
+      : request_({.want_reply = true,
+                  .request = request}),
+        expect_success_(expect_success) {
+    setName(fmt::format("SendChannelRequestAndWait ({})", request.submsg_key));
+  }
 
   void start(Channel channel) override {
     channel_ = channel;
@@ -603,27 +607,6 @@ public:
   wire::ChannelRequestMsg request_;
   const ExpectSuccess expect_success_;
   Channel channel_;
-};
-
-class RequestPTY : public ChannelRequest {
-public:
-  RequestPTY()
-      : ChannelRequest(wire::PtyReqChannelRequestMsg{
-                         .term_env = "xterm-256color"s,
-                         .width_columns = 80,
-                         .height_rows = 24,
-                       },
-                       true) {
-    setName("RequestPTY");
-  }
-};
-
-class RequestShell : public ChannelRequest {
-public:
-  RequestShell()
-      : ChannelRequest(wire::ShellChannelRequestMsg{}, true) {
-    setName("RequestShell");
-  }
 };
 
 class SendChannelOpenAndDoNotWait : public Task<SendChannelOpenAndDoNotWait, void> {
@@ -725,6 +708,115 @@ public:
   MiddlewareResult onMessageReceived(wire::Message&) override { return Continue; }
 
   bytes data_;
+};
+
+class SendAndReceiveChannelData : public Task<SendAndReceiveChannelData, Tasks::Channel, Tasks::Channel> {
+public:
+  explicit SendAndReceiveChannelData(const bytes& expected, size_t num_chunks)
+      : expected_data_(to_string(expected)) {
+    chunks_ = randomChunks(expected, num_chunks);
+  }
+  void start(Tasks::Channel channel) override {
+    channel_ = channel;
+    setChannelFilter(channel);
+    callbacks_->setTimeout(default_timeout_);
+
+    if (!chunks_.empty()) {
+      callbacks_->loopWhile(std::chrono::milliseconds{0}, [this] -> bool {
+        callbacks_->sendMessage(wire::ChannelDataMsg{
+          .recipient_channel = channel_.remote_id,
+          .data = chunks_[chunks_index_++],
+        });
+        return chunks_index_ < chunks_.size();
+      });
+    }
+  }
+  MiddlewareResult onMessageReceived(wire::Message& msg) override {
+    return msg.visit(
+      [&](const wire::ChannelDataMsg& data) {
+        recv_buffer_.add(data.data->data(), data.data->size());
+        if (recv_buffer_.length() >= expected_data_.length()) {
+          checkBuffers();
+        }
+        return Break;
+      },
+      [&](const wire::ChannelCloseMsg&) {
+        taskFailure(absl::InternalError("channel closed before all data was received"));
+        return Break;
+      },
+      [&](const wire::ChannelEOFMsg&) {
+        taskFailure(absl::InternalError("got channel EOF before all data was received"));
+        return Break;
+      },
+      [&](const auto&) {
+        return Continue;
+      });
+  }
+
+  void checkBuffers() {
+    auto actual = recv_buffer_.toString();
+    for (size_t i = 0; i < actual.size(); i++) {
+      if (expected_data_[i] != actual[i]) {
+        taskFailure(absl::InvalidArgumentError(fmt::format(
+          "actual data does not match expected data. mismatch occurred at index {} (expected={}, actual={})", i, expected_data_[i], actual[i])));
+        return;
+      }
+    }
+    taskSuccess(channel_);
+  }
+  const std::string expected_data_;
+  std::vector<bytes> chunks_;
+  size_t chunks_index_{0};
+  Tasks::Channel channel_;
+  Envoy::Buffer::OwnedImpl recv_buffer_;
+};
+
+class ReceiveChannelData : public Task<ReceiveChannelData, Tasks::Channel, Tasks::Channel> {
+public:
+  explicit ReceiveChannelData(const bytes& expected)
+      : expected_data_(to_string(expected)) {
+  }
+  void start(Tasks::Channel channel) override {
+    channel_ = channel;
+    setChannelFilter(channel);
+    callbacks_->setTimeout(default_timeout_);
+  }
+  MiddlewareResult onMessageReceived(wire::Message& msg) override {
+    return msg.visit(
+      [&](const wire::ChannelDataMsg& data) {
+        recv_buffer_.add(data.data->data(), data.data->size());
+        if (recv_buffer_.length() >= expected_data_.length()) {
+          checkBuffers();
+        }
+        return Break;
+      },
+      [&](const wire::ChannelCloseMsg&) {
+        taskFailure(absl::InternalError("channel closed before all data was received"));
+        return Break;
+      },
+      [&](const wire::ChannelEOFMsg&) {
+        taskFailure(absl::InternalError("got channel EOF before all data was received"));
+        return Break;
+      },
+      [&](const auto&) {
+        return Continue;
+      });
+  }
+
+  void checkBuffers() {
+    auto actual = recv_buffer_.toString();
+    for (size_t i = 0; i < actual.size(); i++) {
+      if (expected_data_[i] != actual[i]) {
+        taskFailure(absl::InvalidArgumentError(fmt::format(
+          "actual data does not match expected data. mismatch occurred at index {} (expected={}, actual={})", i, expected_data_[i], actual[i])));
+        return;
+      }
+    }
+    taskSuccess(channel_);
+  }
+  const std::string expected_data_;
+  Tasks::Channel channel_;
+  Envoy::Buffer::OwnedImpl recv_buffer_;
 };
 
 class SendWindowAdjust : public Task<SendWindowAdjust, Channel, Channel> {

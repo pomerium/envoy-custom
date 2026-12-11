@@ -19,6 +19,8 @@ enum class MessageDirection {
 
 using MessageWithDirection = std::pair<wire::Message, MessageDirection>;
 
+enum class Reply : bool {};
+
 struct ChannelTranscript {
   std::vector<MessageWithDirection> messages;
 
@@ -27,8 +29,26 @@ struct ChannelTranscript {
     size_t messages_upstream_to_downstream{};
     bytes all_data_upstream_to_downstream;
     bytes all_data_downstream_to_upstream;
-    std::vector<std::pair<wire::ChannelRequestMsg&, std::optional<bool>>> all_downstream_requests;
-    std::vector<std::pair<wire::ChannelRequestMsg&, std::optional<bool>>> all_upstream_requests;
+    std::vector<std::pair<wire::ChannelRequestMsg&, std::optional<Reply>>> all_downstream_requests;
+    std::vector<std::pair<wire::ChannelRequestMsg&, std::optional<Reply>>> all_upstream_requests;
+
+    std::tuple<wire::ChannelRequestMsg*, std::optional<Reply>> findDownstreamRequest(std::string_view id) {
+      for (auto& [req, reply] : all_downstream_requests) {
+        if (req.request_type() == id) {
+          return {&req, reply};
+        }
+      }
+      return {nullptr, std::nullopt};
+    }
+
+    std::tuple<wire::ChannelRequestMsg*, std::optional<Reply>> findUpstreamRequest(std::string_view id) {
+      for (auto& [req, reply] : all_upstream_requests) {
+        if (req.request_type() == id) {
+          return {&req, reply};
+        }
+      }
+      return {nullptr, std::nullopt};
+    }
   };
 
   absl::StatusOr<facts&> getFacts() {
@@ -73,13 +93,13 @@ private:
             if (pending_upstream_requests.empty()) {
               return absl::InvalidArgumentError("protocol error: unexpected ChannelSuccessMsg from downstream");
             }
-            out.all_upstream_requests.emplace_back(*pending_upstream_requests.front(), true);
+            out.all_upstream_requests.emplace_back(*pending_upstream_requests.front(), Reply(true));
             pending_upstream_requests.pop_front();
           } else {
             if (pending_downstream_requests.empty()) {
               return absl::InvalidArgumentError("protocol error: unexpected ChannelSuccessMsg from upstream");
             }
-            out.all_downstream_requests.emplace_back(*pending_downstream_requests.front(), true);
+            out.all_downstream_requests.emplace_back(*pending_downstream_requests.front(), Reply(true));
             pending_downstream_requests.pop_front();
           }
           return absl::OkStatus();
@@ -89,13 +109,13 @@ private:
             if (pending_upstream_requests.empty()) {
               return absl::InvalidArgumentError("protocol error: unexpected ChannelFailureMsg from downstream");
             }
-            out.all_upstream_requests.emplace_back(*pending_upstream_requests.front(), false);
+            out.all_upstream_requests.emplace_back(*pending_upstream_requests.front(), Reply(false));
             pending_upstream_requests.pop_front();
           } else {
             if (pending_downstream_requests.empty()) {
               return absl::InvalidArgumentError("protocol error: unexpected ChannelFailureMsg from upstream");
             }
-            out.all_downstream_requests.emplace_back(*pending_downstream_requests.front(), false);
+            out.all_downstream_requests.emplace_back(*pending_downstream_requests.front(), Reply(false));
             pending_downstream_requests.pop_front();
           }
           return absl::OkStatus();
@@ -230,27 +250,28 @@ public:
 
   absl::StatusOr<ResultData> shutdownRecorderAndWait(absl::Duration timeout) {
     ASSERT_IS_MAIN_OR_TEST_THREAD();
-    absl::Notification allThreadsShutdown;
-    absl::Mutex notificationsMu;
-    std::unordered_map<std::thread::id, std::shared_ptr<absl::Notification>> notifications;
+    // shared_ptrs here in case allThreadsShutdown times out
+    auto allThreadsShutdown = std::make_shared<absl::Notification>();
+    auto notificationsMu = std::make_shared<absl::Mutex>();
+    auto notifications = std::make_shared<std::unordered_map<std::thread::id, std::shared_ptr<absl::Notification>>>();
     tls_->runOnAllThreads(
-      [&](Envoy::OptRef<detail::RecorderThreadLocalData> data) {
+      [allThreadsShutdown, notificationsMu, notifications](Envoy::OptRef<detail::RecorderThreadLocalData> data) {
         if (!data.has_value()) {
           return;
         }
-        notificationsMu.lock();
-        notifications[std::this_thread::get_id()] = data->shutdownThreadLocal();
-        notificationsMu.unlock();
+        notificationsMu->lock();
+        (*notifications)[std::this_thread::get_id()] = data->shutdownThreadLocal();
+        notificationsMu->unlock();
       },
-      [&] {
-        allThreadsShutdown.Notify();
+      [allThreadsShutdown] {
+        allThreadsShutdown->Notify();
       });
     auto deadline = absl::Now() + timeout;
-    if (!allThreadsShutdown.WaitForNotificationWithDeadline(deadline)) {
+    if (!allThreadsShutdown->WaitForNotificationWithDeadline(deadline)) {
       return absl::DeadlineExceededError("test bug: timed out waiting for recorders to start shutdown");
     }
-    ENVOY_LOG(debug, "waiting for recorders on {} threads to shut down", notifications.size());
-    for (auto& [threadId, notification] : notifications) {
+    ENVOY_LOG(debug, "waiting for recorders on {} threads to shut down", notifications->size());
+    for (auto& [threadId, notification] : *notifications) {
       auto start = absl::Now();
       if (!notification->WaitForNotificationWithDeadline(deadline)) {
         return absl::DeadlineExceededError(fmt::format("timed out waiting for thread {} to shut down", threadId));
@@ -258,27 +279,27 @@ public:
       ENVOY_LOG(debug, "recorder for thread {} shut down successfully after {}", threadId, absl::FormatDuration(absl::Now() - start));
     }
 
-    absl::Notification resultsDone;
-    absl::Mutex resultsMu;
-    ResultData results;
+    auto resultsDone = std::make_shared<absl::Notification>();
+    auto resultsMu = std::make_shared<absl::Mutex>();
+    auto results = std::make_shared<ResultData>();
     tls_->runOnAllThreads(
-      [&](Envoy::OptRef<detail::RecorderThreadLocalData> data) {
+      [resultsDone, resultsMu, results](Envoy::OptRef<detail::RecorderThreadLocalData> data) {
         if (!data.has_value()) {
           return;
         }
-        resultsMu.lock();
+        resultsMu->lock();
         for (auto& [k, v] : data->streams) {
-          results[k] = std::move(v);
+          (*results)[k] = std::move(v);
         }
-        resultsMu.unlock();
+        resultsMu->unlock();
       },
-      [&] {
-        resultsDone.Notify();
+      [resultsDone] {
+        resultsDone->Notify();
       });
 
-    resultsDone.WaitForNotification();
+    resultsDone->WaitForNotification();
 
-    return {std::move(results)};
+    return {std::move(*results)};
   }
 
   Envoy::ThreadLocal::TypedSlotPtr<detail::RecorderThreadLocalData> tls_;

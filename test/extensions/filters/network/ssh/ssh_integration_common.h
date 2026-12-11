@@ -243,7 +243,6 @@ private:
   AccessLog::InstanceSharedPtrVector access_log_handlers_;
 
   bool stream_started_{};
-  bool stream_destroyed_{};
   absl::Status stream_error_ = absl::OkStatus();
   Http::RequestHeaderMapSharedPtr headers_;
   Http::MetadataMap metadata_map_;

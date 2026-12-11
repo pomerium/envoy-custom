@@ -196,6 +196,7 @@ protected:
     std::vector<void*> output_ptrs_;
     bool started_{};
     bool wait_called_{};
+    bool task_success_or_failure_called_{};
 
     std::shared_ptr<token_t> token_ = std::make_shared<token_t>();
     std::weak_ptr<token_t> weak_token_{token_};

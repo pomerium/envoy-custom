@@ -10,11 +10,6 @@ namespace test {
 
 enum NumClients : int {};
 enum NumChannels : int {};
-enum ChannelDataMode {
-  DownstreamToUpstreamOnly,
-  UpstreamToDownstreamOnly,
-  Bidirectional,
-};
 enum CloseMethod {
   ChannelCloseByDownstream,
   ChannelCloseByUpstream,
@@ -25,7 +20,6 @@ enum CloseMethod {
 struct TestParams {
   NumClients num_downstream_clients;
   NumChannels num_channel_open_requests_per_client;
-  ChannelDataMode channel_data_mode;
   CloseMethod close_method;
 };
 
@@ -99,7 +93,7 @@ public:
 
   enum TestProperties : uint32_t {
     RequiresTestParams = 1 << 0,
-    FilterAllowsMultipleSessions = 1 << 1,
+    FilterDisallowsMultipleSessions = 1 << 1,
   };
 
   virtual TestProperties properties() const PURE;
@@ -108,8 +102,19 @@ private:
   std::optional<TestParams> test_params_;
   Envoy::OptRef<ChannelFilterConformanceTestCallbacks> test_callbacks_;
 };
+constexpr ChannelFilterConformanceTestConfig::TestProperties
+operator|(ChannelFilterConformanceTestConfig::TestProperties lhs, ChannelFilterConformanceTestConfig::TestProperties rhs) {
+  return static_cast<ChannelFilterConformanceTestConfig::TestProperties>(std::to_underlying(lhs) | std::to_underlying(rhs));
+}
+
+constexpr ChannelFilterConformanceTestConfig::TestProperties
+operator&(ChannelFilterConformanceTestConfig::TestProperties lhs, ChannelFilterConformanceTestConfig::TestProperties rhs) {
+  return static_cast<ChannelFilterConformanceTestConfig::TestProperties>(std::to_underlying(lhs) & std::to_underlying(rhs));
+}
 
 extern std::unique_ptr<ChannelFilterConformanceTestConfig> newChannelFilterConformanceTestConfig();
 
 } // namespace test
 } // namespace Envoy::Extensions::NetworkFilters::GenericProxy::Codec
+
+DECL_BASIC_ENUM_FORMATTER(Envoy::Extensions::NetworkFilters::GenericProxy::Codec::test::CloseMethod);

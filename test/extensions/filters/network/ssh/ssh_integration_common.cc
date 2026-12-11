@@ -163,9 +163,6 @@ void UntypedFakeGrpcStream::onResetStream(Http::StreamResetReason reason,
 }
 
 void UntypedFakeGrpcStream::resumeHandler() {
-  if (stream_destroyed_) {
-    return;
-  }
   coroutine_->resume();
   absl::Status status;
   if (coroutine_->done()) {
@@ -190,10 +187,9 @@ void UntypedFakeGrpcStream::resumeHandler() {
     response_trailers_->setGrpcStatus(std::to_string(status.raw_code()));
     response_trailers_->setGrpcMessage(status.message());
     response_encoder_.encodeTrailers(*response_trailers_);
-    coroutine_->destroy();
     response_encoder_.getStream().removeCallbacks(*this);
+    coroutine_->destroy();
     on_destroy_(this);
-    stream_destroyed_ = true;
   }
 }
 
