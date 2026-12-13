@@ -46,8 +46,49 @@ public:
 
   void shutdown(absl::Status err);
 
+  class ChannelCallbacksImpl;
+
+  class ChannelFilterCallbacksImpl final : public ChannelFilterCallbacks,
+                                           public LinkedObject<ChannelFilterCallbacksImpl> {
+  public:
+    ChannelFilterCallbacksImpl(ChannelFilter& filter, const std::string& filter_type, ChannelCallbacksImpl& parent)
+        : filter_(&filter),
+          filter_type_(filter_type),
+          parent_(&parent) {}
+
+    uint32_t channelId() const override { return parent_->channelId(); }
+    std::optional<std::string_view> channelType() const override { return parent_->channelType(); }
+    Stats::Scope& scope() const override { return parent_->scope(); }
+
+    bool interruptChannel(absl::Status err) override {
+      ASSERT(connectionDispatcher().isThreadSafe());
+      ENVOY_LOG(debug, "ssh: stream {}: interrupt requested for channel {} by channel filter '{}'",
+                streamId(), channelId(), filter_type_);
+      if (!parent_->channel_id_mgr_.isPreemptable(channelId(), parent_->local_peer_)) {
+        ENVOY_LOG(debug, "not interrupting channel: the channel is not eligible for preemption");
+        return false;
+      }
+      parent_->preempt(err);
+      return true;
+    }
+    stream_id_t streamId() const override { return parent_->streamId(); }
+    const AuthInfo& authInfo() const override { return parent_->authInfo(); }
+    Envoy::Event::Dispatcher& connectionDispatcher() const override { return parent_->connectionDispatcher(); }
+    ReadDisableHandlePtr connectionReadDisable() override { return parent_->connectionReadDisable(filter_); }
+    void disableFilter() override {
+      parent_->disableChannelFilter(*filter_);
+      parent_ = nullptr;
+    }
+
+    std::string_view filterType() const { return filter_type_; }
+
+  private:
+    ChannelFilter* filter_;
+    const std::string filter_type_;
+    ChannelCallbacksImpl* parent_;
+  };
+
   class ChannelCallbacksImpl final : public ChannelCallbacks,
-                                     public ChannelFilterCallbacks,
                                      public LinkedObject<ChannelCallbacksImpl> {
   public:
     ChannelCallbacksImpl(ConnectionService& parent, uint32_t channel_id, Peer local_peer);
@@ -61,9 +102,17 @@ public:
     void terminate(absl::Status err) override {
       parent_.transport_.terminate(err);
     }
-    void setChannelFilters(std::vector<ChannelFilterPtr> filters) {
-      filters_ = std::move(filters);
+    void appendChannelFilter(ChannelFilterPtr filter) {
+      Envoy::LinkedList::moveIntoListBack(std::move(filter), filters_);
     }
+    void disableChannelFilter(ChannelFilter& filter) {
+      read_disable_cancel_callbacks_->runCallbacks(&filter);
+      filter.moveBetweenLists(filters_, disabled_filters_);
+    }
+
+    stream_id_t streamId() const { return parent_.transport_.streamId(); }
+    const AuthInfo& authInfo() const { return parent_.transport_.authInfo(); }
+    Envoy::Event::Dispatcher& connectionDispatcher() const { return *parent_.transport_.connectionDispatcher(); }
 
     [[nodiscard]]
     Envoy::Common::CallbackHandlePtr addInterruptCallback(std::function<void(absl::Status, TransportCallbacks& transport)> cb) override;
@@ -75,20 +124,21 @@ public:
       interrupt_callbacks_ = std::make_unique<Envoy::Common::CallbackManager<void, absl::Status, TransportCallbacks&>>();
     }
 
-    // ChannelFilterCallbacks
-    bool interruptChannel(absl::Status err) override;
-    stream_id_t streamId() const override { return parent_.transport_.streamId(); }
-    const AuthInfo& authInfo() const override { return parent_.transport_.authInfo(); }
-    Envoy::Event::Dispatcher& connectionDispatcher() const override {
-      return *parent_.transport_.connectionDispatcher();
+    ChannelFilterCallbacks& createFilterCallbacks(ChannelFilter& filter, const std::string& filter_type) override {
+      auto fc = std::make_unique<ChannelFilterCallbacksImpl>(filter, filter_type, *this);
+      Envoy::LinkedList::moveIntoList(std::move(fc), filter_callbacks_);
+      return *filter_callbacks_.front();
     }
-    ReadDisableHandlePtr connectionReadDisable() override;
+
+    ReadDisableHandlePtr connectionReadDisable(ChannelFilter* by_filter = nullptr);
+
     void onServerDraining();
 
     ChannelIDManager& channelIDManagerForTest() { return channel_id_mgr_; }
 
   private:
     friend class ConnectionService;
+    friend class ChannelFilterCallbacksImpl;
 
     // Initiates a channel close from Envoy, bypassing the normal channel close sequence. This will
     // propagate to both peers and close the channel as normal.
@@ -179,7 +229,7 @@ public:
     Stats::ScopeSharedPtr scope_;
     Envoy::Event::TimerPtr close_timer_;
     Envoy::OptRef<ChannelStatsProvider> stats_provider_;
-    std::unique_ptr<Envoy::Common::CallbackManager<void>> read_disable_cancel_callbacks_;
+    std::unique_ptr<Envoy::Common::CallbackManager<void, ChannelFilter*>> read_disable_cancel_callbacks_;
     std::unique_ptr<Envoy::Common::CallbackManager<void, absl::Status, TransportCallbacks&>> interrupt_callbacks_;
 
     // Order is very important here, filters_ must be destroyed before queued_remote_msgs_
@@ -188,7 +238,9 @@ public:
     const Envoy::Cleanup channel_id_release_;
     std::deque<wire::Message> queued_remote_msgs_;
     const Envoy::Cleanup post_filter_cleanup_checks_;
-    std::vector<ChannelFilterPtr> filters_;
+    std::list<std::unique_ptr<ChannelFilterCallbacksImpl>> filter_callbacks_;
+    std::list<ChannelFilterPtr> filters_;
+    std::list<ChannelFilterPtr> disabled_filters_;
   };
 
 protected:

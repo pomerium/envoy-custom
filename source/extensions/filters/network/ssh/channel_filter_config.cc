@@ -56,30 +56,36 @@ absl::Status ChannelFilterManager::configureFilters(const ExtensionConfigList& c
   return absl::OkStatus();
 }
 
-absl::StatusOr<ChannelFilterPtrVector> ChannelFilterManager::createReadFilters(ChannelFilterCallbacks& channel_callbacks) {
+absl::StatusOr<ChannelFilterPtrVector> ChannelFilterManager::createReadFilters(ChannelCallbacks& channel_callbacks) {
   std::vector<ChannelFilterPtr> out;
   for (const auto& [name, config] : filter_configs_) {
     ASSERT(factories_.contains(name));
-    auto filter = factories_[name]->createReadFilter(*config, channel_callbacks);
+    auto filter = factories_[name]->createReadFilter(*config);
     if (!filter.ok()) {
       return filter.status();
     }
     if (filter.value() != nullptr) {
+      auto& filterCallbacks = channel_callbacks.createFilterCallbacks(**filter, name);
+      filter.value()->setFilterType(name);
+      filter.value()->setCallbacks(filterCallbacks);
       out.push_back(std::move(filter).value());
     }
   }
   return out;
 }
 
-absl::StatusOr<ChannelFilterPtrVector> ChannelFilterManager::createWriteFilters(ChannelFilterCallbacks& channel_callbacks) {
+absl::StatusOr<ChannelFilterPtrVector> ChannelFilterManager::createWriteFilters(ChannelCallbacks& channel_callbacks) {
   std::vector<ChannelFilterPtr> out;
   for (const auto& [name, config] : filter_configs_) {
     ASSERT(factories_.contains(name));
-    auto filter = factories_[name]->createWriteFilter(*config, channel_callbacks);
+    auto filter = factories_[name]->createWriteFilter(*config);
     if (!filter.ok()) {
       return filter.status();
     }
     if (filter.value() != nullptr) {
+      auto& filterCallbacks = channel_callbacks.createFilterCallbacks(**filter, name);
+      filter.value()->setFilterType(name);
+      filter.value()->setCallbacks(filterCallbacks);
       out.push_back(std::move(filter).value());
     }
   }

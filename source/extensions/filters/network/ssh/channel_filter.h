@@ -3,19 +3,31 @@
 #include "source/extensions/filters/network/ssh/channel.h"
 #include "source/extensions/filters/network/ssh/filter_state_objects.h"
 #include "source/extensions/filters/network/ssh/wire/messages.h"
+#include "source/common/common/linked_object.h"
 #pragma clang unsafe_buffer_usage begin
 #include "envoy/event/dispatcher.h"
 #pragma clang unsafe_buffer_usage end
 
 namespace Envoy::Extensions::NetworkFilters::GenericProxy::Codec {
 
-class ChannelFilter {
+class ChannelFilter : public Envoy::LinkedObject<ChannelFilter> {
 public:
   virtual ~ChannelFilter() = default;
+  std::string_view filterType() const { return filter_type_; }
+
   // Called just before a message is about to be forwarded to the peer.
   // Errors returned from this function will tear down the entire connection. The interruptChannel
   // API should be used when only this channel should be closed.
   virtual absl::Status onMessageForward(const wire::Message& msg) PURE;
+
+private:
+  friend class ChannelFilterManager;
+  virtual void setCallbacks(ChannelFilterCallbacks& callbacks) PURE;
+  void setFilterType(const std::string& filter_type) {
+    filter_type_ = filter_type;
+  }
+
+  std::string filter_type_;
 };
 
 class ReadDisableHandle {
@@ -68,6 +80,15 @@ public:
   // normal channels.
   [[nodiscard]]
   virtual ReadDisableHandlePtr connectionReadDisable() PURE;
+
+  // Can be called by the channel filter to disable itself permanently. The filter will no longer
+  // receive any callbacks. Any active ReadDisableHandles created by the calling filter will be
+  // canceled.
+  // The channel filter may not be destroyed immediately. It is guaranteed that the filter will not
+  // outlive the channel, but do not rely on the filter being destroyed in a timely manner.
+  // Calling any other methods in ChannelFilterCallbacks after this method is called is undefined
+  // behavior.
+  virtual void disableFilter() PURE;
 };
 
 using ChannelFilterPtr = std::unique_ptr<ChannelFilter>;

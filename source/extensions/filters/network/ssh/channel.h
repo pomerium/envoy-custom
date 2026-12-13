@@ -33,6 +33,8 @@ public:
 };
 
 class TransportCallbacks;
+class ChannelFilterCallbacks;
+class ChannelFilter;
 
 class ChannelCallbacks : public ChannelReadOnlyCallbacks {
 public:
@@ -69,6 +71,8 @@ public:
 
   // Terminates the connection with an error. This will send an immediate Disconnect message.
   virtual void terminate(absl::Status err) PURE;
+
+  virtual ChannelFilterCallbacks& createFilterCallbacks(ChannelFilter& filter, const std::string& filter_type) PURE;
 
 private:
   friend class Channel;

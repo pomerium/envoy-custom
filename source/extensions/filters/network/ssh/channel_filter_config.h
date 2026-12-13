@@ -12,8 +12,8 @@ class ChannelFilterFactory {
 public:
   virtual ~ChannelFilterFactory() = default;
   virtual ProtobufTypes::MessagePtr createEmptyConfigProto() PURE;
-  virtual absl::StatusOr<ChannelFilterPtr> createReadFilter(const google::protobuf::Message& config, ChannelFilterCallbacks& channel_callbacks) PURE;
-  virtual absl::StatusOr<ChannelFilterPtr> createWriteFilter(const google::protobuf::Message& config, ChannelFilterCallbacks& channel_callbacks) PURE;
+  virtual absl::StatusOr<ChannelFilterPtr> createReadFilter(const google::protobuf::Message& config) PURE;
+  virtual absl::StatusOr<ChannelFilterPtr> createWriteFilter(const google::protobuf::Message& config) PURE;
 };
 using ChannelFilterFactoryPtr = std::unique_ptr<ChannelFilterFactory>;
 
@@ -40,8 +40,8 @@ public:
   std::vector<std::string> allFilterNames() const;
   absl::Status configureFilters(const ExtensionConfigList& configs);
 
-  absl::StatusOr<ChannelFilterPtrVector> createReadFilters(ChannelFilterCallbacks& channel_callbacks);
-  absl::StatusOr<ChannelFilterPtrVector> createWriteFilters(ChannelFilterCallbacks& channel_callbacks);
+  absl::StatusOr<ChannelFilterPtrVector> createReadFilters(ChannelCallbacks& channel_callbacks);
+  absl::StatusOr<ChannelFilterPtrVector> createWriteFilters(ChannelCallbacks& channel_callbacks);
 
   struct unused_in_this_test {};
   ChannelFilterManager(unused_in_this_test) {}

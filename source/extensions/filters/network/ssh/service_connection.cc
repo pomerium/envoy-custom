@@ -16,12 +16,17 @@ namespace Envoy::Extensions::NetworkFilters::GenericProxy::Codec {
 class ReadDisableHandleImpl : public ReadDisableHandle {
 public:
   ReadDisableHandleImpl(Envoy::Event::Dispatcher& dispatcher,
-                        Envoy::Common::CallbackManager<void>& cancel_manager,
+                        Envoy::Common::CallbackManager<void, ChannelFilter*>& cancel_manager,
+                        ChannelFilter* caller,
                         absl::AnyInvocable<void()> do_read_enable)
       : dispatcher_(dispatcher),
         do_read_enable_(std::move(do_read_enable)),
-        cancel_callback_handle_(cancel_manager.add([this] {
+        caller_(caller),
+        cancel_callback_handle_(cancel_manager.add([this](ChannelFilter* match_caller) {
           ASSERT(dispatcher_.isThreadSafe());
+          if (match_caller != nullptr && match_caller != caller_) {
+            return;
+          }
           cancel();
         })) {
     ASSERT(dispatcher_.isThreadSafe());
@@ -44,6 +49,7 @@ public:
 private:
   Envoy::Event::Dispatcher& dispatcher_;
   absl::AnyInvocable<void()> do_read_enable_;
+  const ChannelFilter* caller_; // if non-null, the handle is owned by this filter
   Envoy::Common::CallbackHandlePtr cancel_callback_handle_;
 };
 
@@ -93,6 +99,7 @@ absl::Status ConnectionService::startChannel(std::unique_ptr<Channel> channel, S
   RELEASE_ASSERT(!channels_.contains(*channelId), fmt::format("bug: channel with ID {} already exists", *channelId));
 
   auto callbacks = std::make_unique<ChannelCallbacksImpl>(*this, *channelId, local_peer_);
+
   if (auto& filterMgr = transport_.channelFilterManager(); filterMgr.numConfiguredFilters() > 0) {
     ChannelFilterPtrVector filters;
     switch (local_peer_) {
@@ -111,8 +118,8 @@ absl::Status ConnectionService::startChannel(std::unique_ptr<Channel> channel, S
       filters = std::move(f).value();
     } break;
     }
-    if (!filters.empty()) {
-      callbacks->setChannelFilters(std::move(filters));
+    for (auto& filter : filters) {
+      callbacks->appendChannelFilter(std::move(filter));
     }
   }
 
@@ -349,7 +356,7 @@ ConnectionService::ChannelCallbacksImpl::ChannelCallbacksImpl(ConnectionService&
       local_peer_(local_peer),
       remote_peer_(local_peer == Downstream ? Upstream : Downstream),
       scope_(parent.transport_.statsScope().createScope("channel")),
-      read_disable_cancel_callbacks_(std::make_unique<Envoy::Common::CallbackManager<void>>()),
+      read_disable_cancel_callbacks_(std::make_unique<Envoy::Common::CallbackManager<void, ChannelFilter*>>()),
       interrupt_callbacks_(std::make_unique<Envoy::Common::CallbackManager<void, absl::Status, TransportCallbacks&>>()),
       channel_id_release_([this] {
         channel_id_mgr_.releaseChannelID(channel_id_, local_peer_);
@@ -525,18 +532,6 @@ ConnectionService::ChannelCallbacksImpl::addInterruptCallback(std::function<void
   return interrupt_callbacks_->add(std::move(cb));
 }
 
-bool ConnectionService::ChannelCallbacksImpl::interruptChannel(absl::Status err) {
-  ASSERT(parent_.transport_.connectionDispatcher()->isThreadSafe());
-  ENVOY_LOG(debug, "ssh: stream {}: interrupt requested for channel {} by a channel filter",
-            parent_.transport_.streamId(), channel_id_);
-  if (!channel_id_mgr_.isPreemptable(channel_id_, local_peer_)) {
-    ENVOY_LOG(debug, "not interrupting channel: the channel is not eligible for preemption");
-    return false;
-  }
-  preempt(err);
-  return true;
-}
-
 void ConnectionService::ChannelCallbacksImpl::preempt(absl::Status err) {
   ASSERT(channel_id_mgr_.isPreemptable(channel_id_, local_peer_));
   ENVOY_LOG(debug, "ssh: stream {}: preempting channel {} (err: {})",
@@ -551,7 +546,7 @@ void ConnectionService::ChannelCallbacksImpl::preempt(absl::Status err) {
 
     // Cancel all active ReadDisableHandle instances to try to make sure the local peer's reply to
     // the ChannelClose will be read, otherwise the close timer could trigger a disconnect.
-    read_disable_cancel_callbacks_->runCallbacks();
+    read_disable_cancel_callbacks_->runCallbacks(nullptr);
 
     // If the peer has received a channel open confirmation/failure, send a ChannelClose
     sendMessageLocal(wire::ChannelCloseMsg{
@@ -594,8 +589,12 @@ void ConnectionService::ChannelCallbacksImpl::preempt(absl::Status err) {
   }
 }
 
-ReadDisableHandlePtr ConnectionService::ChannelCallbacksImpl::connectionReadDisable() {
+ReadDisableHandlePtr ConnectionService::ChannelCallbacksImpl::connectionReadDisable(ChannelFilter* caller) {
   ASSERT(parent_.transport_.connectionDispatcher()->isThreadSafe());
+  if (caller != nullptr) {
+    ENVOY_LOG(debug, "connection read disable requested for channel {} by channel filter '{}'",
+              channel_id_, caller->filterType());
+  }
   if (server_draining_) {
     ENVOY_LOG(debug, "not disabling reads: server is draining");
     return std::make_unique<NoopReadDisableHandle>();
@@ -606,7 +605,7 @@ ReadDisableHandlePtr ConnectionService::ChannelCallbacksImpl::connectionReadDisa
   }
   parent_.transport_.connectionReadDisable(true);
   read_disable_count_++;
-  return std::make_unique<ReadDisableHandleImpl>(connectionDispatcher(), *read_disable_cancel_callbacks_, [this] {
+  return std::make_unique<ReadDisableHandleImpl>(connectionDispatcher(), *read_disable_cancel_callbacks_, caller, [this] {
     ASSERT(parent_.transport_.connectionDispatcher()->isThreadSafe());
 
     // may schedule a read io event for the next event loop cycle
@@ -648,7 +647,7 @@ void ConnectionService::ChannelCallbacksImpl::onServerDraining() {
   if (read_disable_count_ > 0) {
     ENVOY_LOG(debug, "channel {}: re-enabling reads from {} connection due to server drain (previous count: {})",
               channel_id_, local_peer_, read_disable_count_);
-    read_disable_cancel_callbacks_->runCallbacks();
+    read_disable_cancel_callbacks_->runCallbacks(nullptr);
   }
   ASSERT(read_disable_count_ == 0);
 }
