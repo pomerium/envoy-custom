@@ -1,0 +1,18 @@
+name: Set up Bazel
+description: Install Bazelisk, give the Bazel server an 8 GB heap, and keep the Bazel output base on the /mnt disk when the runner has one.
+
+runs:
+  using: composite
+  steps:
+    - id: disk
+      shell: bash
+      run: |
+        if mountpoint -q /mnt && sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/bazel; then
+          echo "base=/mnt/bazel" >> "$GITHUB_OUTPUT"
+        fi
+
+    - uses: bazel-contrib/setup-bazel@e8776f58fb6a6e9055cbaf1b38c52ccc5247e9c4 # 0.14.0
+      with:
+        bazelisk-version: 1.25.0
+        output-base: ${{ steps.disk.outputs.base }}
+        bazelrc: startup --host_jvm_args=-Xmx8g

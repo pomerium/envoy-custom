@@ -1,0 +1,25 @@
+name: Bazel remote cache
+description: Authenticate to Google Cloud and point Bazel at the shared remote cache.
+
+inputs:
+  upload:
+    description: Whether Bazel uploads local results to the cache.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      with:
+        workload_identity_provider: projects/95775604221/locations/global/workloadIdentityPools/github-actions/providers/github
+
+    - shell: bash
+      env:
+        UPLOAD: ${{ inputs.upload }}
+      run: |
+        cat > user.bazelrc <<EOF
+        build --remote_cache=https://storage.googleapis.com/pomerium-envoy-custom-bazel-cache
+        build --google_default_credentials
+        build --experimental_remote_cache_eviction_retries=5
+        build --remote_upload_local_results=${UPLOAD}
+        EOF
