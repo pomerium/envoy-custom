@@ -18,16 +18,16 @@ jobs:
       matrix:
         include:
           - arch: linux_x64
-            runner: ubuntu-24.04
+            runner: ubuntu-latest-16-cores
             host: linux_x64
           - arch: linux_arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-latest-16-cores-arm64
             host: linux_arm64
           - arch: macos
-            runner: ubuntu-24.04
+            runner: ubuntu-latest-16-cores
             host: linux_x64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 360
+    timeout-minutes: 120
     permissions:
       contents: read
       id-token: write
@@ -63,16 +63,16 @@ jobs:
       matrix:
         include:
           - arch: linux_x64
-            runner: ubuntu-24.04
+            runner: ubuntu-latest-16-cores
             host: linux_x64
           - arch: linux_arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-latest-16-cores-arm64
             host: linux_arm64
           - arch: macos
-            runner: ubuntu-24.04
+            runner: ubuntu-latest-16-cores
             host: linux_x64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 360
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
