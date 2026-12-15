@@ -10,32 +10,88 @@ jobs:
   build-image:
     # Skip if PR has ci-not-ready label
     if: >-
-      github.event_name != 'pull_request'
-      || !contains(github.event.pull_request.labels.*.name, 'ci-not-ready')
+      github.event_name == 'pull_request'
+      && !contains(github.event.pull_request.labels.*.name, 'ci-not-ready')
+    name: build-image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: linux_x64
+            runner: ubuntu-24.04
+            host: linux_x64
+          - arch: linux_arm64
+            runner: ubuntu-24.04-arm
+            host: linux_arm64
+          - arch: macos
+            runner: ubuntu-24.04
+            host: linux_x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Configure remote cache
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        uses: ./.github/actions/remote-cache
+        with:
+          upload: false
+
+      - name: setup bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Build (${{ matrix.arch }})
+        run: |
+          set -o pipefail
+          echo "::group::Bazel build (${{ matrix.arch }})"
+          bazel build -c opt --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
+            --//:license_name="LicenseRef-Pomerium-Community-Edition-1.0" \
+            //:envoy
+          echo "::endgroup::"
+
+  publish-image:
+    if: github.event_name != 'pull_request'
+    name: publish-image (${{ matrix.arch }})
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include:
           - arch: linux_x64
+            runner: ubuntu-24.04
+            host: linux_x64
           - arch: linux_arm64
+            runner: ubuntu-24.04-arm
+            host: linux_arm64
           - arch: macos
-    runs-on: envoy-custom-homelab
-    timeout-minutes: 60
+            runner: ubuntu-24.04
+            host: linux_x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: write
+      id-token: write
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Configure remote cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: ./.github/actions/remote-cache
+        with:
+          upload: true
 
       - name: setup bazel
-        uses: bazel-contrib/setup-bazel@e8776f58fb6a6e9055cbaf1b38c52ccc5247e9c4
-        with:
-          bazelisk-version: 1.25.0
+        uses: ./.github/actions/setup-bazel
 
       - name: Configure registry credentials
-        if: github.event_name != 'pull_request'
         run: |
           # Set up Docker config so crane (used by update_index) can push.
           # crane reads ~/.docker/config.json for registry auth.
@@ -46,26 +102,25 @@ jobs:
         run: |
           set -o pipefail
           echo "::group::Bazel build (${{ matrix.arch }})"
-          bazel build --config=buildbarn -c opt --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
+          bazel build -c opt --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
             --//:license_name="LicenseRef-Pomerium-Community-Edition-1.0" \
             //:envoy
           echo "::endgroup::"
 
       - name: Push images (${{ matrix.arch }})
-        if: github.event_name != 'pull_request'
         run: |
           set -o pipefail
           echo "::group::Push ${{ matrix.arch }} images and update index"
-          bazel run --config=buildbarn -c opt --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
+          bazel run -c opt --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
             --//:license_name="LicenseRef-Pomerium-Community-Edition-1.0" \
             //:update_index.envoy.image
-          bazel run --config=buildbarn -c opt --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
+          bazel run -c opt --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
             --//:license_name="LicenseRef-Pomerium-Community-Edition-1.0" \
             //:update_index.envoy.stripped.image
-          bazel run --config=buildbarn -c opt --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
+          bazel run -c opt --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
             --//:license_name="LicenseRef-Pomerium-Community-Edition-1.0" \
             //:update_index.envoy.static.image
-          bazel run --config=buildbarn -c opt --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
+          bazel run -c opt --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --platforms=//bazel/platforms/rbe:${{ matrix.arch }} \
             --//:license_name="LicenseRef-Pomerium-Community-Edition-1.0" \
             //:update_index.envoy.static.stripped.image
           echo "::endgroup::"
