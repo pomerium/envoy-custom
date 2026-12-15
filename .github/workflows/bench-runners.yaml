@@ -1,0 +1,91 @@
+name: Bench runner sizes
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: ${{ matrix.job }} (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: image-amd64
+            runner: ubuntu-24.04
+            heap: 4g
+            host: linux_x64
+          - job: image-amd64
+            runner: ubuntu-latest-8-cores
+            heap: 8g
+            host: linux_x64
+          - job: image-amd64
+            runner: ubuntu-latest-16-cores
+            heap: 16g
+            host: linux_x64
+          - job: image-arm64
+            runner: ubuntu-24.04-arm
+            heap: 4g
+            host: linux_arm64
+          - job: image-arm64
+            runner: ubuntu-latest-16-cores-arm64
+            heap: 16g
+            host: linux_arm64
+          - job: test-asan
+            runner: ubuntu-24.04
+            heap: 4g
+            host: linux_x64
+          - job: test-asan
+            runner: ubuntu-latest-16-cores
+            heap: 16g
+            host: linux_x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: machine
+        run: |
+          nproc
+          free -m
+          df -h
+
+      - id: disk
+        name: output base
+        run: |
+          if mountpoint -q /mnt && sudo install -d -o "$(id -u)" -g "$(id -g)" /mnt/bazel; then
+            echo "base=/mnt/bazel" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: setup bazel
+        uses: bazel-contrib/setup-bazel@e8776f58fb6a6e9055cbaf1b38c52ccc5247e9c4 # 0.14.0
+        with:
+          bazelisk-version: 1.25.0
+          output-base: ${{ steps.disk.outputs.base }}
+          bazelrc: startup --host_jvm_args=-Xmx${{ matrix.heap }}
+
+      - name: bazel build
+        if: startsWith(matrix.job, 'image-')
+        run: |
+          bazel build -c opt --jobs=HOST_CPUS --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --platforms=//bazel/platforms/rbe:${{ matrix.host }} \
+            --//:license_name="LicenseRef-Pomerium-Community-Edition-1.0" \
+            //:update_index.envoy.image \
+            //:update_index.envoy.stripped.image \
+            //:update_index.envoy.static.image \
+            //:update_index.envoy.static.stripped.image
+
+      - name: bazel test
+        if: matrix.job == 'test-asan'
+        run: bazel test --jobs=HOST_CPUS --host_platform=//bazel/platforms/rbe:${{ matrix.host }} --config=asan --test_output=errors --test_arg='--log-level debug' //test/...
+
+      - name: after
+        if: always()
+        run: |
+          free -m
+          df -h
+          sudo dmesg | grep -i -E 'out of memory|killed process' || true
