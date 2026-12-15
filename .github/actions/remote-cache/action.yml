@@ -15,11 +15,13 @@ runs:
 
     - shell: bash
       env:
+        CACHE_HOST: pomerium-envoy-custom-bazel-cache.storage.googleapis.com
         UPLOAD: ${{ inputs.upload }}
       run: |
         cat > user.bazelrc <<EOF
-        build --remote_cache=https://storage.googleapis.com/pomerium-envoy-custom-bazel-cache
-        build --google_default_credentials
+        build --remote_cache=https://${CACHE_HOST}
+        build --credential_helper=${CACHE_HOST}=${GITHUB_WORKSPACE}/bazel/gcs_credential_helper.py
+        build --credential_helper_timeout=90s
         build --experimental_remote_cache_eviction_retries=5
         build --remote_upload_local_results=${UPLOAD}
         EOF
