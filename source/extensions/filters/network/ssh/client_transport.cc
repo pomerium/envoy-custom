@@ -399,9 +399,6 @@ absl::StatusOr<MiddlewareResult> HandoffMiddleware::interceptMessage(wire::Messa
       cleanup();
       return Break | UninstallSelf;
     },
-    [&](wire::UserAuthFailureMsg&) -> absl::StatusOr<MiddlewareResult> {
-      return absl::PermissionDeniedError("");
-    },
     [&](any_of<wire::IgnoreMsg, wire::DebugMsg, wire::UnimplementedMsg> auto&) -> absl::StatusOr<MiddlewareResult> {
       // ignore these messages during handoff, they can trigger a common frame to be sent too early
       return Break;

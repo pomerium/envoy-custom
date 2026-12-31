@@ -351,8 +351,8 @@ absl::Status UpstreamUserAuthService::requestService() {
   return transport_.sendMessageToConnection(std::move(req)).status();
 }
 
-key_params_t UpstreamUserAuthService::getUpstreamKeyParams() {
-  auto key_params = DefaultUpstreamKeyParams;
+std::vector<key_params_t> UpstreamUserAuthService::getUpstreamKeyParams() {
+  std::vector<key_params_t> key_params;
 
   auto ext_info = transport_.peerExtInfo();
   if (ext_info) {
@@ -363,15 +363,18 @@ key_params_t UpstreamUserAuthService::getUpstreamKeyParams() {
       for (const auto& p : SupportedUpstreamKeyParams) {
         auto alg = std::get<0>(p);
         auto plain_alg = openssh::certSigningAlgorithmToPlain(alg);
-        if (server_algs.contains(alg) ||
-            (plain_alg.has_value() && server_algs.contains(*plain_alg))) {
-          key_params = p;
-          break;
+        if (key_params.size() < MaxUpstreamAuthAttempts &&
+            (server_algs.contains(alg) ||
+             (plain_alg.has_value() && server_algs.contains(*plain_alg)))) {
+          key_params.push_back(p);
         }
       }
     }
   }
 
+  if (key_params.empty()) {
+    key_params.push_back(DefaultUpstreamKeyParams);
+  }
   return key_params;
 }
 
@@ -397,9 +400,17 @@ absl::Status UpstreamUserAuthService::onServiceAccepted() {
   if (!allowResponse->has_upstream()) {
     return absl::InternalError("missing upstream target info in AllowResponse");
   }
+
+  untried_key_params_ = getUpstreamKeyParams();
+  return sendUserAuthRequest();
+}
+
+absl::Status UpstreamUserAuthService::sendUserAuthRequest() {
+  auto& allowResponse = transport_.authInfo().allow_response;
   auto& upstreamTarget = allowResponse->upstream();
 
-  auto [alg, key_type, key_bits] = getUpstreamKeyParams();
+  auto [alg, key_type, key_bits] = untried_key_params_.front();
+  untried_key_params_.erase(untried_key_params_.begin());
 
   std::unique_ptr<openssh::SSHKey> userSessionSshKey;
   auto key = openssh::SSHKey::generate(key_type, key_bits);
@@ -508,8 +519,14 @@ absl::Status UpstreamUserAuthService::handleMessage(wire::Message&& msg) {
 
       return absl::OkStatus();
     },
-    [&](wire::UserAuthFailureMsg&) {
-      return absl::PermissionDeniedError("");
+    [&](wire::UserAuthFailureMsg& msg) {
+      // Older OpenSSH servers advertise algorithms that they don't accept, so try the next one.
+      if (untried_key_params_.empty() || *msg.partial) {
+        return absl::PermissionDeniedError("");
+      }
+      ENVOY_LOG(debug, "upstream rejected user certificate, trying {}",
+                std::get<0>(untried_key_params_.front()));
+      return sendUserAuthRequest();
     },
     [&msg](auto&) {
       return absl::InternalError(
