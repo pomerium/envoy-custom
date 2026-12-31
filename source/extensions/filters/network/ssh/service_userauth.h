@@ -13,6 +13,9 @@ namespace Envoy::Extensions::NetworkFilters::GenericProxy::Codec {
 // TODO: configurable?
 static constexpr int MaxFailedAuthAttempts = 6; // DEFAULT_AUTH_FAIL_MAX (openssh/servconf.h)
 static constexpr int MaxAllowedAuthRequests = 40;
+// Upstream servers count every rejected key toward MaxAuthTries, and tools such as fail2ban can
+// block our address after a few of them.
+static constexpr size_t MaxUpstreamAuthAttempts = 3;
 
 // (algorithm, key type, key size in bits)
 using key_params_t = std::tuple<std::string, sshkey_types, uint32_t>;
@@ -84,9 +87,11 @@ public:
   absl::Status onServiceAccepted() override;
 
 private:
-  key_params_t getUpstreamKeyParams();
+  std::vector<key_params_t> getUpstreamKeyParams();
+  absl::Status sendUserAuthRequest();
 
   openssh::SSHKeySharedPtr user_ca_key_;
+  std::vector<key_params_t> untried_key_params_;
   std::unique_ptr<wire::UserAuthRequestMsg> pending_req_;
   bool ext_info_received_{};
 };

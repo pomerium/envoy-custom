@@ -1161,6 +1161,41 @@ TEST_F(UpstreamUserAuthServiceTest, HandleMessageAuthFailure) {
   ASSERT_EQ(absl::PermissionDeniedError(""), r);
 }
 
+TEST_F(UpstreamUserAuthServiceTest, HandleMessageAuthFailureTriesNextKey) {
+  peer_ext_info_ = wire::ExtInfoMsg{};
+  peer_ext_info_->extensions->emplace_back(wire::ServerSigAlgsExtension{
+    .public_key_algorithms_accepted = string_list{
+      "ecdsa-sha2-nistp256",
+      "ecdsa-sha2-nistp384",
+      "ecdsa-sha2-nistp521",
+      "ssh-ed25519",
+    },
+  });
+  auto info = newValidAuthInfo();
+  EXPECT_CALL(*transport_, authInfo())
+    .WillRepeatedly(ReturnRef(info));
+  auto session_id = "SESSION-ID"_bytes;
+  EXPECT_CALL(*transport_, sessionId())
+    .WillRepeatedly(ReturnRef(session_id));
+  wire::Message req;
+  EXPECT_CALL(*transport_, sendMessageToConnection(MSG(wire::UserAuthRequestMsg, _)))
+    .WillRepeatedly(DoAll(SaveArg<0>(&req), Return(123)));
+
+  ASSERT_OK(service_->onServiceAccepted());
+  verifySignature(session_id, req, "ssh-ed25519-cert-v01@openssh.com");
+  ASSERT_OK(service_->handleMessage(wire::Message{wire::UserAuthFailureMsg{}}));
+  verifySignature(session_id, req, "ecdsa-sha2-nistp384-cert-v01@openssh.com");
+  ASSERT_OK(service_->handleMessage(wire::Message{wire::UserAuthFailureMsg{}}));
+  verifySignature(session_id, req, "ecdsa-sha2-nistp256-cert-v01@openssh.com");
+  ASSERT_EQ(absl::PermissionDeniedError(""),
+            service_->handleMessage(wire::Message{wire::UserAuthFailureMsg{}}));
+
+  // a second key must not satisfy a server that requires two
+  ASSERT_OK(service_->onServiceAccepted());
+  ASSERT_EQ(absl::PermissionDeniedError(""),
+            service_->handleMessage(wire::Message{wire::UserAuthFailureMsg{.partial = true}}));
+}
+
 TEST_F(UpstreamUserAuthServiceTest, HandleMessageUnknownType) {
   auto r = service_->handleMessage(wire::Message{wire::DebugMsg{}});
   ASSERT_EQ(absl::InternalError("received unexpected message of type Debug (4)"), r);
