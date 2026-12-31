@@ -17,11 +17,12 @@ static constexpr int MaxAllowedAuthRequests = 40;
 // (algorithm, key type, key size in bits)
 using key_params_t = std::tuple<std::string, sshkey_types, uint32_t>;
 
-// Ordered by preference
+// Ordered by preference. Ed25519 comes before ECDSA because older OpenSSH servers advertise
+// algorithms that their PubkeyAcceptedAlgorithms setting rejects, and some accept only Ed25519.
 const std::vector<key_params_t> SupportedUpstreamKeyParams = {
   {"ssh-mldsa44-ed25519-cert", KEY_MLDSA44_ED25519, 512},
-  {"ecdsa-sha2-nistp384-cert-v01@openssh.com", KEY_ECDSA, 384},
   {"ssh-ed25519-cert-v01@openssh.com", KEY_ED25519, 256},
+  {"ecdsa-sha2-nistp384-cert-v01@openssh.com", KEY_ECDSA, 384},
   {"ecdsa-sha2-nistp256-cert-v01@openssh.com", KEY_ECDSA, 256},
   {"ecdsa-sha2-nistp521-cert-v01@openssh.com", KEY_ECDSA, 521},
   {"rsa-sha2-512-cert-v01@openssh.com", KEY_RSA, 2048},
